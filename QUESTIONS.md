@@ -6,7 +6,7 @@ are live again. One new question, gating everything:
 
 | # | Question | Status |
 |---|---|---|
-| **A0** | How does the capturing process obtain a microphone grant when it is not launched from a terminal? A `.app` bundle with `NSMicrophoneUsageDescription`, or launched by hand each session? | **open, gating** |
+| **A0** | How does the capturing process obtain a microphone grant when not launched from a terminal? | **answered:** a user-session LaunchAgent `.app` with `NSMicrophoneUsageDescription`; prompts once on first capture, grant persists across reboots. A system daemon cannot. |
 
 Also answered along the way, free of charge: **A5** — yes, TCC consent is required to capture, and
 it attaches to the launching **application bundle**, not to the binary. A CLI inherits the grant of

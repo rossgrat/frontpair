@@ -101,6 +101,17 @@ The IOProc is not broken: 1000 callbacks × 512 frames = exactly 10 s at 48 kHz.
 time and every sample in them is zero. `AudioDeviceCreateIOProcID` and `AudioDeviceStart` both
 return `noErr` — macOS does not report an error, it substitutes silence.
 
+Confirmed the door is shut every way it can be knocked on:
+
+- **Declaring intent in the driver bundle fails.** Adding `NSMicrophoneUsageDescription` and
+  `NSAudioCaptureUsageDescription` to `frontpair.driver`'s `Info.plist` (2026-08-11) changed
+  nothing — still `SILENT peak 0.000`. The host can't attribute the declaration to a promptable
+  identity, so it is ignored.
+- **Granting it administratively is impossible by design.** In an MDM/PPPC configuration profile,
+  Microphone and Camera can only be *denied*, never *allowed* — Apple deliberately requires a
+  local user click. No profile, no MDM, and no root write to the SIP-protected `TCC.db` can
+  pre-grant mic access to any process. ([multiple MDM vendor docs, 2026-08-11]).
+
 Mechanism, confirmed rather than inferred:
 
 - `tccd` logged **nothing** during either capture window — no denial is recorded because no
@@ -123,6 +134,37 @@ terminal's grant. Run from `launchd` as a login item it would have no grant and 
 silence exactly like the plug-in. To run unattended it must be a real `.app` bundle with
 `NSMicrophoneUsageDescription` so it can hold a grant of its own — or be launched from a terminal
 each session.
+
+## Chosen architecture: loopback driver + capture helper
+
+Decided 2026-08-11 after S3. This is BackgroundMusic's and Loopback's shape, now derived from
+first principles rather than copied.
+
+```
+iD14 loopback (in 11+12) ──► frontpaird (helper, holds mic grant) ──► frontpair.driver output
+                                                                              │ loopback
+                                                                              ▼
+                                                                    frontpair.driver input ──► Zoom
+```
+
+- **`frontpair.driver`** — the renamed BlackHole we already built, kept as a 2-in/2-out loopback.
+  It is purely virtual (apps write its output, the same frames appear on its input), so it never
+  touches hardware and never trips TCC. **No stripping required; S1's artifact is the finished
+  driver.** The S2/S3 `probe.c` capture code is removed — it was a spike, and capture moves to the
+  helper.
+- **`frontpaird`** — a small user-space helper that holds the microphone grant. It captures iD14
+  inputs 11+12 and writes them to `frontpair.driver`'s output; the driver loops them to its input;
+  Zoom reads the input. The transport between helper and driver is CoreAudio itself — no custom
+  IPC. This is essentially the already-working `scratchpad/miccheck.c` control with its output
+  side pointed at `frontpair` instead of a peak meter.
+- Why the helper *can* hold a grant where the driver can't: it runs in the user's GUI login
+  session (a LaunchAgent, not a system daemon), so macOS will show it the one-time prompt and
+  remember the answer.
+
+Drift returns here — the helper reads the iD14 clock and writes the virtual device's host-timed
+clock, two independent clocks — but latency is irrelevant on the Zoom send path, so a slack buffer
+(README "hard problem") is adequate for v1. This is the same clock-domain lesson `deckbridge`
+targets.
 
 ## Risks
 
