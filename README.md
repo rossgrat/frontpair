@@ -52,8 +52,11 @@ participants hear themselves back.
 
 ```
 brew install --cask rossgrat/tap/frontpair   # driver + helper + login agent
-open /Applications/frontpaird.app            # once: approve the microphone prompt
 ```
+
+The installer starts the helper and macOS prompts once for microphone access — approve it. The
+helper captures the interface, so without that grant it runs but carries silence. It restarts at
+every login from then on; `/tmp/frontpaird.log` records what it is doing.
 
 Or from source: `make pkg && make install-pkg`. `make install` reinstalls just the driver while
 iterating; `make` builds both components without installing.
@@ -96,6 +99,9 @@ iD14 loopback (LB source = DAW 5+6), reached `frontpair`'s input as continuous a
   mode on. Zoom's codec is the quality ceiling; the bridge itself is bit-exact.
 - **Packaging** — a Cask installing a `.pkg` (not a formula: the driver needs a root install and a
   `coreaudiod` restart).
+- **Packaged install** — verified: `brew install --cask` lands the driver, app, and login agent,
+  macOS prompts for microphone access, and audio reaches `frontpair` with the helper running under
+  launchd.
 - **Remaining** — an hour-long soak to confirm the ring fill never wanders, and the mic path: with
   a mic on input 1, repoint the LB source at a mix containing both it and the master. No code
   changes needed for that; the iD14 sums in hardware.
