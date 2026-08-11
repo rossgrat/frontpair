@@ -147,11 +147,17 @@ iD14 loopback (in 11+12) ──► frontpaird (helper, holds mic grant) ──�
                                                                     frontpair.driver input ──► Zoom
 ```
 
-- **`frontpair.driver`** — the renamed BlackHole we already built, kept as a 2-in/2-out loopback.
-  It is purely virtual (apps write its output, the same frames appear on its input), so it never
-  touches hardware and never trips TCC. **No stripping required; S1's artifact is the finished
-  driver.** The S2/S3 `probe.c` capture code is removed — it was a spike, and capture moves to the
-  helper.
+- **`frontpair.driver`** — a BlackHole-derived 2-in/2-out loopback, stripped to the minimum. It is
+  purely virtual (apps write its output, the same frames appear on its input), so it never touches
+  hardware and never trips TCC. The S2/S3 `probe.c` capture code is removed — it was a spike, and
+  capture moves to the helper. **Strip completed and verified 2026-08-11:** removed all controls
+  (volume/mute/pitch/clock-source and the ~1,000-line control-property family), the hidden Device2
+  mirror, every sample rate but 48 kHz, the name-format machinery, the unused icon property, and
+  box settings persistence; identity now lives in the source and the Accelerate/vDSP dependency is
+  gone. 4,626 → 3,219 lines, binary 89K → 70K, warning-free (BlackHole shipped 8). Kept
+  deliberately: the box object (acquire/name/identify) and the get/set nominal-sample-rate path —
+  both mandatory CoreAudio device-contract surface, not vestigial. Loopback verified: a 440 Hz
+  sine written to the output returned on the input at full amplitude.
 - **`frontpaird`** — a small user-space helper that holds the microphone grant. It captures iD14
   inputs 11+12 and writes them to `frontpair.driver`'s output; the driver loops them to its input;
   Zoom reads the input. The transport between helper and driver is CoreAudio itself — no custom
