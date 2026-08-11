@@ -199,7 +199,7 @@ static struct ObjectInfo            kDevice_ObjectList[]                = {
 
 static const UInt32                 kDevice_ObjectListSize              = sizeof(kDevice_ObjectList) / sizeof(struct ObjectInfo);
 
-static const Float64                kDevice_SampleRates[]               = { 48000.0 };
+static const Float64                kDevice_SampleRates[]               = { 44100.0, 48000.0 };
 
 static const UInt32                 kDevice_SampleRatesSize             = sizeof(kDevice_SampleRates) / sizeof(Float64);
 
