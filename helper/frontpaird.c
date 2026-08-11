@@ -17,6 +17,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <unistd.h>
 
 // ---- configuration: the entire config surface ----
@@ -265,9 +267,18 @@ static AudioObjectID device_for_uid(const char* uid)
     return dev;
 }
 
+// Two copies would both drive frontpair's output; the lock is held for the process lifetime.
+static int claim_single_instance(void)
+{
+    int fd = open("/tmp/frontpaird.lock", O_CREAT | O_RDWR, 0644);
+    if(fd < 0) return 1;  // can't tell; assume we are alone rather than refuse to start
+    return flock(fd, LOCK_EX | LOCK_NB) == 0;
+}
+
 int main(void)
 {
     gVerbose = getenv("FRONTPAIRD_VERBOSE") != NULL;
+    if(!claim_single_instance()) { fprintf(stderr, "frontpaird: already running\n"); return 0; }
     gWorkQueue = dispatch_queue_create("dev.grattafiori.frontpaird.work", DISPATCH_QUEUE_SERIAL);
 
     gInput = device_by_name(kInputDeviceMatch);
