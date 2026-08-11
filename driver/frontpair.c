@@ -17,6 +17,8 @@
 #include <mach/mach_time.h>
 #include <pthread.h>
 #include <stdint.h>
+#include <stdatomic.h>
+#include <string.h>
 #include <sys/syslog.h>
 #include <Availability.h>
 
@@ -171,6 +173,10 @@ static Float64                      gDevice_SampleRate                  = 48000.
 static Float64                      gDevice_RequestedSampleRate         = 0.0;
 static UInt64                       gDevice_IOIsRunning                 = 0;
 static const UInt32                 kDevice_RingBufferSize              = 16384;
+// Clock slave: the helper measures the iD14's true host-ticks-per-frame and pushes it here
+// through a custom property, so this device ticks at the iD14 rate and the helper ring never drifts.
+enum { kFrontpairProperty_ClockTicks = 'fpck' };
+static _Atomic uint64_t             gExternalTicksBits                  = 0;  // Float64 bits; 0 = unset
 static Float64                      gDevice_HostTicksPerFrame           = 0.0;
 static Float64                      gDevice_PreviousTicks               = 0.0;
 static UInt64                       gDevice_NumberTimeStamps            = 0;
@@ -1850,6 +1856,8 @@ static Boolean	frontpair_HasDeviceProperty(AudioServerPlugInDriverRef inDriver, 
 		case kAudioDevicePropertyIsHidden:
 		case kAudioDevicePropertyZeroTimeStampPeriod:
 		case kAudioDevicePropertyStreams:
+		case kAudioObjectPropertyCustomPropertyInfoList:
+		case kFrontpairProperty_ClockTicks:
 			theAnswer = true;
 			break;
 			
@@ -1912,10 +1920,12 @@ static OSStatus	frontpair_IsDevicePropertySettable(AudioServerPlugInDriverRef in
 		case kAudioDevicePropertyPreferredChannelsForStereo:
 		case kAudioDevicePropertyPreferredChannelLayout:
 		case kAudioDevicePropertyZeroTimeStampPeriod:
+		case kAudioObjectPropertyCustomPropertyInfoList:
 			*outIsSettable = false;
 			break;
 		
 		case kAudioDevicePropertyNominalSampleRate:
+		case kFrontpairProperty_ClockTicks:
 			*outIsSettable = true;
 			break;
 		
@@ -2046,6 +2056,14 @@ static OSStatus	frontpair_GetDevicePropertyDataSize(AudioServerPlugInDriverRef i
 
 		case kAudioDevicePropertyZeroTimeStampPeriod:
 			*outDataSize = sizeof(UInt32);
+			break;
+
+		case kAudioObjectPropertyCustomPropertyInfoList:
+			*outDataSize = sizeof(AudioServerPlugInCustomPropertyInfo);
+			break;
+
+		case kFrontpairProperty_ClockTicks:
+			*outDataSize = sizeof(CFPropertyListRef);
 			break;
 
 
@@ -2439,6 +2457,24 @@ static OSStatus	frontpair_GetDevicePropertyData(AudioServerPlugInDriverRef inDri
 			*outDataSize = sizeof(UInt32);
 			break;
 
+		case kAudioObjectPropertyCustomPropertyInfoList:
+			FailWithAction(inDataSize < sizeof(AudioServerPlugInCustomPropertyInfo), theAnswer = kAudioHardwareBadPropertySizeError, Done, "frontpair_GetDevicePropertyData: not enough space for kAudioObjectPropertyCustomPropertyInfoList");
+			((AudioServerPlugInCustomPropertyInfo*)outData)[0].mSelector = kFrontpairProperty_ClockTicks;
+			((AudioServerPlugInCustomPropertyInfo*)outData)[0].mPropertyDataType = kAudioServerPlugInCustomPropertyDataTypeCFPropertyList;
+			((AudioServerPlugInCustomPropertyInfo*)outData)[0].mQualifierDataType = kAudioServerPlugInCustomPropertyDataTypeNone;
+			*outDataSize = sizeof(AudioServerPlugInCustomPropertyInfo);
+			break;
+
+		case kFrontpairProperty_ClockTicks:
+			{
+				Float64 theTicks = gDevice_HostTicksPerFrame;
+				uint64_t theBits = atomic_load_explicit(&gExternalTicksBits, memory_order_relaxed);
+				if(theBits != 0) { memcpy(&theTicks, &theBits, sizeof(Float64)); }
+				*((CFPropertyListRef*)outData) = CFNumberCreate(NULL, kCFNumberFloat64Type, &theTicks);
+				*outDataSize = sizeof(CFPropertyListRef);
+			}
+			break;
+
 			
 		default:
 			theAnswer = kAudioHardwareUnknownPropertyError;
@@ -2489,6 +2525,17 @@ static OSStatus	frontpair_SetDevicePropertyData(AudioServerPlugInDriverRef inDri
 			{
 				//	we dispatch this so that the change can happen asynchronously
 				dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{ gPlugIn_Host->RequestDeviceConfigurationChange(gPlugIn_Host, kObjectID_Device, ChangeAction_SetSampleRate, NULL); });
+			}
+			break;
+
+		case kFrontpairProperty_ClockTicks:
+			{
+				FailWithAction(inDataSize != sizeof(CFPropertyListRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "frontpair_SetDevicePropertyData: wrong size for kFrontpairProperty_ClockTicks");
+				CFPropertyListRef thePList = *((CFPropertyListRef*)inData);
+				FailWithAction(thePList == NULL || CFGetTypeID(thePList) != CFNumberGetTypeID(), theAnswer = kAudioHardwareIllegalOperationError, Done, "frontpair_SetDevicePropertyData: kFrontpairProperty_ClockTicks not a number");
+				Float64 theTicks = 0.0;
+				CFNumberGetValue((CFNumberRef)thePList, kCFNumberFloat64Type, &theTicks);
+				if(theTicks > 0.0) { uint64_t theBits; memcpy(&theBits, &theTicks, sizeof(Float64)); atomic_store_explicit(&gExternalTicksBits, theBits, memory_order_relaxed); }
 			}
 			break;
 		
@@ -3026,7 +3073,10 @@ static OSStatus	frontpair_GetZeroTimeStamp(AudioServerPlugInDriverRef inDriver, 
 	theCurrentHostTime = mach_absolute_time();
 	
 	//	calculate the next host time
-	theHostTicksPerRingBuffer = gDevice_HostTicksPerFrame * ((Float64)kDevice_RingBufferSize);
+	Float64 theTicksPerFrame = gDevice_HostTicksPerFrame;
+	uint64_t theExternalBits = atomic_load_explicit(&gExternalTicksBits, memory_order_relaxed);
+	if(theExternalBits != 0) { memcpy(&theTicksPerFrame, &theExternalBits, sizeof(Float64)); }
+	theHostTicksPerRingBuffer = theTicksPerFrame * ((Float64)kDevice_RingBufferSize);
     theAdjustedTicksPerRingBuffer = theHostTicksPerRingBuffer;
     
 	theNextTickOffset = gDevice_PreviousTicks + theAdjustedTicksPerRingBuffer;
