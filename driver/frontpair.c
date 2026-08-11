@@ -139,87 +139,22 @@ struct ObjectInfo {
 //    Note also that we share a single mutex across all objects to be thread safe for the same reason.
 
 
-#ifndef kDriver_Name
-#define                             kDriver_Name                        "BlackHole"
-#endif
+#define kDriver_Name              "frontpair"
+#define kPlugIn_BundleID          "dev.grattafiori.frontpair"
+#define kManufacturer_Name        "grattafiori.dev"
 
-#ifndef kPlugIn_BundleID
-#define                             kPlugIn_BundleID                    "audio.existential.BlackHole2ch"
-#endif
+#define kBox_UID                  kDriver_Name "_UID"
+#define kDevice_UID               kDriver_Name "_UID"
+#define kDevice_ModelUID          kDriver_Name "_ModelUID"
+#define kDevice_Name              kDriver_Name
 
-#ifndef kPlugIn_Icon
-#define                             kPlugIn_Icon                        "BlackHole.icns"
-#endif
-
-#ifndef kHas_Driver_Name_Format
-#define                             kHas_Driver_Name_Format             true
-#endif
-
-#if kHas_Driver_Name_Format
-#define                             kDriver_Name_Format                 "%ich"
-#define                             kBox_UID                            kDriver_Name kDriver_Name_Format "_UID"
-#define                             kDevice_UID                         kDriver_Name kDriver_Name_Format "_UID"
-#define                             kDevice_ModelUID                    kDriver_Name kDriver_Name_Format "_ModelUID"
-
-
-#ifndef kDevice_Name
-#define                             kDevice_Name                        kDriver_Name " %ich"
-#endif
-
-
-
-#else
-#define                             kBox_UID                            kDriver_Name "_UID"
-#define                             kDevice_UID                         kDriver_Name "_UID"
-#define                             kDevice_ModelUID                    kDriver_Name "_ModelUID"
-
-
-#ifndef kDevice_Name
-#define                             kDevice_Name                        kDriver_Name " "
-#endif
-
-
-#endif
-
-#ifndef kDevice_IsHidden
-#define                             kDevice_IsHidden                    false
-#endif
-
-
-
-
-#ifndef kDevice_HasInput
-#define                             kDevice_HasInput                    true
-#endif
-
-#ifndef kDevice_HasOutput
-#define                             kDevice_HasOutput                   true
-#endif
-
-// TODO: These need to be the opposite of kDevice_HasOutput and kDevice_HasInput
-
-
-
-
-#ifndef kManufacturer_Name
-#define                             kManufacturer_Name                  "Existential Audio Inc."
-#endif
-
-#ifndef kLatency_Frame_Size
-#define                             kLatency_Frame_Size                 0
-#endif
-
-#ifndef kNumber_Of_Channels
-#define                             kNumber_Of_Channels                 2
-#endif
-
-#ifndef kCanBeDefaultDevice
-#define                             kCanBeDefaultDevice                 true
-#endif
-
-#ifndef kCanBeDefaultSystemDevice
-#define                             kCanBeDefaultSystemDevice           true
-#endif
+#define kDevice_IsHidden          false
+#define kDevice_HasInput          true
+#define kDevice_HasOutput         true
+#define kNumber_Of_Channels       2
+#define kLatency_Frame_Size       0
+#define kCanBeDefaultDevice       true
+#define kCanBeDefaultSystemDevice true
 
 static pthread_mutex_t              gPlugIn_StateMutex                  = PTHREAD_MUTEX_INITIALIZER;
 static UInt32                       gPlugIn_RefCount                    = 0;
@@ -364,20 +299,12 @@ static AudioServerPlugInDriverInterface*    gAudioServerPlugInDriverInterfacePtr
 static AudioServerPlugInDriverRef            gAudioServerPlugInDriverRef                = &gAudioServerPlugInDriverInterfacePtr;
 
 
-#define RETURN_FORMATTED_STRING(_string_fmt)                          \
-if(kHas_Driver_Name_Format)                                           \
-{                                                                     \
-	return CFStringCreateWithFormat(NULL, NULL, CFSTR(_string_fmt), kNumber_Of_Channels); \
-}                                                                     \
-else                                                                  \
-{                                                                     \
-	return CFStringCreateWithCString(NULL, _string_fmt, kCFStringEncodingUTF8); \
-}
+static CFStringRef copy_cfstring(const char* string) { return CFStringCreateWithCString(NULL, string, kCFStringEncodingUTF8); }
 
-static CFStringRef get_box_uid(void)          { RETURN_FORMATTED_STRING(kBox_UID) }
-static CFStringRef get_device_uid(void)       { RETURN_FORMATTED_STRING(kDevice_UID) }
-static CFStringRef get_device_name(void)      { RETURN_FORMATTED_STRING(kDevice_Name) }
-static CFStringRef get_device_model_uid(void) { RETURN_FORMATTED_STRING(kDevice_ModelUID) }
+static CFStringRef get_box_uid(void)          { return copy_cfstring(kBox_UID); }
+static CFStringRef get_device_uid(void)       { return copy_cfstring(kDevice_UID); }
+static CFStringRef get_device_name(void)      { return copy_cfstring(kDevice_Name); }
+static CFStringRef get_device_model_uid(void) { return copy_cfstring(kDevice_ModelUID); }
 
 static UInt32 device_object_list_size(AudioObjectPropertyScope scope, AudioObjectID objectID) {
     
@@ -1309,18 +1236,6 @@ static OSStatus	frontpair_GetPlugInPropertyData(AudioServerPlugInDriverRef inDri
 
 			if(CFStringCompare(*((CFStringRef*)inQualifierData), boxUID, 0) == kCFCompareEqualTo)
 			{
-				CFStringRef formattedString = CFStringCreateWithFormat(NULL, NULL, CFSTR(kBox_UID), kNumber_Of_Channels);
-				if(CFStringCompare(*((CFStringRef*)inQualifierData), formattedString, 0) == kCFCompareEqualTo)
-				{
-					*((AudioObjectID*)outData) = kObjectID_Box;
-				}
-				else
-				{
-					*((AudioObjectID*)outData) = kAudioObjectUnknown;
-				}
-				*outDataSize = sizeof(AudioObjectID);
-				CFRelease(formattedString);
-
 				*((AudioObjectID*)outData) = kObjectID_Box;
 			}
 			else
@@ -1973,7 +1888,6 @@ static Boolean	frontpair_HasDeviceProperty(AudioServerPlugInDriverRef inDriver, 
 		case kAudioDevicePropertyAvailableNominalSampleRates:
 		case kAudioDevicePropertyIsHidden:
 		case kAudioDevicePropertyZeroTimeStampPeriod:
-		case kAudioDevicePropertyIcon:
 		case kAudioDevicePropertyStreams:
 			theAnswer = true;
 			break;
@@ -2037,7 +1951,6 @@ static OSStatus	frontpair_IsDevicePropertySettable(AudioServerPlugInDriverRef in
 		case kAudioDevicePropertyPreferredChannelsForStereo:
 		case kAudioDevicePropertyPreferredChannelLayout:
 		case kAudioDevicePropertyZeroTimeStampPeriod:
-		case kAudioDevicePropertyIcon:
 			*outIsSettable = false;
 			break;
 		
@@ -2174,9 +2087,6 @@ static OSStatus	frontpair_GetDevicePropertyDataSize(AudioServerPlugInDriverRef i
 			*outDataSize = sizeof(UInt32);
 			break;
 
-		case kAudioDevicePropertyIcon:
-			*outDataSize = sizeof(CFURLRef);
-			break;
 
 		default:
 			theAnswer = kAudioHardwareUnknownPropertyError;
@@ -2568,18 +2478,6 @@ static OSStatus	frontpair_GetDevicePropertyData(AudioServerPlugInDriverRef inDri
 			*outDataSize = sizeof(UInt32);
 			break;
 
-		case kAudioDevicePropertyIcon:
-			{
-				//	This is a CFURL that points to the device's Icon in the plug-in's resource bundle.
-				FailWithAction(inDataSize < sizeof(CFURLRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "frontpair_GetDevicePropertyData: not enough space for the return value of kAudioDevicePropertyDeviceUID for the device");
-				CFBundleRef theBundle = CFBundleGetBundleWithIdentifier(CFSTR(kPlugIn_BundleID));
-				FailWithAction(theBundle == NULL, theAnswer = kAudioHardwareUnspecifiedError, Done, "frontpair_GetDevicePropertyData: could not get the plug-in bundle for kAudioDevicePropertyIcon");
-				CFURLRef theURL = CFBundleCopyResourceURL(theBundle, CFSTR(kPlugIn_Icon), NULL, NULL);
-				FailWithAction(theURL == NULL, theAnswer = kAudioHardwareUnspecifiedError, Done, "frontpair_GetDevicePropertyData: could not get the URL for kAudioDevicePropertyIcon");
-				*((CFURLRef*)outData) = theURL;
-				*outDataSize = sizeof(CFURLRef);
-			}
-			break;
 			
 		default:
 			theAnswer = kAudioHardwareUnknownPropertyError;

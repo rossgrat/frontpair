@@ -4,15 +4,7 @@ HAL_DIR   := /Library/Audio/Plug-Ins/HAL
 BUILD     := build
 BUNDLE    := $(BUILD)/$(DRIVER)
 
-IDENTITY := \
-	-DkDriver_Name='"frontpair"' \
-	-DkPlugIn_BundleID='"dev.grattafiori.frontpair"' \
-	-DkPlugIn_Icon='""' \
-	-DkHas_Driver_Name_Format=false \
-	-DkDevice_Name='"frontpair"' \
-	-DkManufacturer_Name='"grattafiori.dev"'
-
-CFLAGS := -O2 -Wall -Wextra -Wno-unused-parameter -fmodules $(IDENTITY)
+CFLAGS := -O2 -Wall -Wextra -Wno-unused-parameter -fmodules
 LDLIBS := -framework CoreAudio -framework CoreFoundation
 
 .PHONY: all install uninstall clean check
