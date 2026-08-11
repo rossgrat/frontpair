@@ -9,6 +9,7 @@
 
 #include <CoreAudio/AudioHardware.h>
 #include <dispatch/dispatch.h>
+#include <mach/mach_time.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -124,6 +125,19 @@ static void push_clock(AudioObjectID frontpair)
     CFPropertyListRef plist = number;
     AudioObjectSetPropertyData(frontpair, &a, 0, NULL, sizeof(CFPropertyListRef), &plist);
     CFRelease(number);
+
+    // Bring-up diagnostic (~every 5s): measured rate and ring fill. A steady fill = no drift.
+    static int tick = 0;
+    if(++tick % 20 == 0)
+    {
+        static mach_timebase_info_data_t tb;
+        if(tb.denom == 0) mach_timebase_info(&tb);
+        double hz = dFrames * 1e9 * tb.denom / (dHost * tb.numer);
+        int32_t fill = (int32_t)(atomic_load_explicit(&gWriteFrame, memory_order_relaxed)
+                               - atomic_load_explicit(&gReadFrame, memory_order_relaxed));
+        fprintf(stderr, "frontpaird: iD14 measured %.3f Hz, ring fill %d frames (target %u)\n",
+                hz, fill, kRingFrames / 2);
+    }
 }
 
 static AudioObjectID device_by_name(const char* needle)
