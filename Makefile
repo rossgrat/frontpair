@@ -66,7 +66,12 @@ install-pkg: $(PKG)
 	sudo installer -pkg $(PKG) -target /
 
 # ---- verification tools ----
-tests: $(BUILD)/loopcheck $(BUILD)/readcheck
+tests: $(BUILD)/loopcheck $(BUILD)/readcheck $(BUILD)/indexcheck
+	@$(BUILD)/indexcheck
+
+$(BUILD)/indexcheck: tests/indexcheck.c helper/frontpaird.c
+	@mkdir -p $(BUILD)
+	clang $(CFLAGS) -o $@ $< $(LDLIBS)
 
 $(BUILD)/loopcheck: tests/loopcheck.c
 	@mkdir -p $(BUILD)
