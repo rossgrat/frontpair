@@ -113,7 +113,6 @@ enum
     kObjectID_Device                    = 3,
     kObjectID_Stream_Input              = 4,
     kObjectID_Stream_Output             = 7,
-    kObjectID_Device2                   = 12,
 };
 
 enum
@@ -160,7 +159,6 @@ struct ObjectInfo {
 #define                             kDriver_Name_Format                 "%ich"
 #define                             kBox_UID                            kDriver_Name kDriver_Name_Format "_UID"
 #define                             kDevice_UID                         kDriver_Name kDriver_Name_Format "_UID"
-#define                             kDevice2_UID                        kDriver_Name kDriver_Name_Format "_2_UID"
 #define                             kDevice_ModelUID                    kDriver_Name kDriver_Name_Format "_ModelUID"
 
 
@@ -168,15 +166,11 @@ struct ObjectInfo {
 #define                             kDevice_Name                        kDriver_Name " %ich"
 #endif
 
-#ifndef kDevice2_Name
-#define                             kDevice2_Name                       kDriver_Name " %ich 2"
-#endif
 
 
 #else
 #define                             kBox_UID                            kDriver_Name "_UID"
 #define                             kDevice_UID                         kDriver_Name "_UID"
-#define                             kDevice2_UID                        kDriver_Name "_2_UID"
 #define                             kDevice_ModelUID                    kDriver_Name "_ModelUID"
 
 
@@ -184,9 +178,6 @@ struct ObjectInfo {
 #define                             kDevice_Name                        kDriver_Name " "
 #endif
 
-#ifndef kDevice2_Name
-#define                             kDevice2_Name                       kDriver_Name " Mirror"
-#endif
 
 #endif
 
@@ -194,9 +185,6 @@ struct ObjectInfo {
 #define                             kDevice_IsHidden                    false
 #endif
 
-#ifndef kDevice2_IsHidden
-#define                             kDevice2_IsHidden                   true
-#endif
 
 
 
@@ -209,13 +197,7 @@ struct ObjectInfo {
 #endif
 
 // TODO: These need to be the opposite of kDevice_HasOutput and kDevice_HasInput
-#ifndef kDevice2_HasInput
-#define                             kDevice2_HasInput                   true
-#endif
 
-#ifndef kDevice2_HasOutput
-#define                             kDevice2_HasOutput                  true
-#endif
 
 
 
@@ -256,7 +238,6 @@ static pthread_mutex_t              gDevice_IOMutex                     = PTHREA
 static Float64                      gDevice_SampleRate                  = 48000.0;
 static Float64                      gDevice_RequestedSampleRate         = 0.0;
 static UInt64                       gDevice_IOIsRunning                 = 0;
-static UInt64                       gDevice2_IOIsRunning                = 0;
 static const UInt32                 kDevice_RingBufferSize              = 16384;
 static Float64                      gDevice_HostTicksPerFrame           = 0.0;
 static Float64                      gDevice_PreviousTicks               = 0.0;
@@ -277,17 +258,8 @@ static struct ObjectInfo            kDevice_ObjectList[]                = {
 #endif
 };
 
-static struct ObjectInfo            kDevice2_ObjectList[]                = {
-#if kDevice2_HasInput
-    { kObjectID_Stream_Input,           kObjectType_Stream,     kAudioObjectPropertyScopeInput  },
-#endif
-#if kDevice2_HasOutput
-    { kObjectID_Stream_Output,          kObjectType_Stream,     kAudioObjectPropertyScopeOutput },
-#endif
-};
 
 static const UInt32                 kDevice_ObjectListSize              = sizeof(kDevice_ObjectList) / sizeof(struct ObjectInfo);
-static const UInt32                 kDevice2_ObjectListSize              = sizeof(kDevice2_ObjectList) / sizeof(struct ObjectInfo);
 
 #ifndef kSampleRates
 #define                             kSampleRates       8000, 16000, 24000, 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000
@@ -409,8 +381,6 @@ else                                                                  \
 static CFStringRef get_box_uid(void)          { RETURN_FORMATTED_STRING(kBox_UID) }
 static CFStringRef get_device_uid(void)       { RETURN_FORMATTED_STRING(kDevice_UID) }
 static CFStringRef get_device_name(void)      { RETURN_FORMATTED_STRING(kDevice_Name) }
-static CFStringRef get_device2_uid(void)      { RETURN_FORMATTED_STRING(kDevice2_UID) }
-static CFStringRef get_device2_name(void)     { RETURN_FORMATTED_STRING(kDevice2_Name) }
 static CFStringRef get_device_model_uid(void) { RETURN_FORMATTED_STRING(kDevice_ModelUID) }
 
 static UInt32 device_object_list_size(AudioObjectPropertyScope scope, AudioObjectID objectID) {
@@ -433,22 +403,6 @@ static UInt32 device_object_list_size(AudioObjectPropertyScope scope, AudioObjec
             }
             break;
             
-        case kObjectID_Device2:
-            {
-                if (scope == kAudioObjectPropertyScopeGlobal)
-                {
-                    return kDevice2_ObjectListSize;
-                }
-
-                UInt32 count = 0;
-                for (UInt32 i = 0; i < kDevice2_ObjectListSize; i++)
-                {
-                    count += (kDevice2_ObjectList[i].scope == scope);
-                }
-
-                return count;
-            }
-            break;
             
         default:
             return 0;
@@ -471,17 +425,6 @@ static UInt32 device_stream_list_size(AudioObjectPropertyScope scope, AudioObjec
             }
             break;
             
-        case kObjectID_Device2:
-            {
-                UInt32 count = 0;
-                for (UInt32 i = 0; i < kDevice2_ObjectListSize; i++)
-                {
-                    count += (kDevice2_ObjectList[i].type == kObjectType_Stream && (kDevice2_ObjectList[i].scope == scope || scope == kAudioObjectPropertyScopeGlobal));
-                }
-
-                return count;
-            }
-            break;
             
         default:
             return 0;
@@ -501,18 +444,6 @@ static UInt32 device_control_list_size(AudioObjectPropertyScope scope, AudioObje
             for (UInt32 i = 0; i < kDevice_ObjectListSize; i++)
             {
                 count += (kDevice_ObjectList[i].type == kObjectType_Control && (kDevice_ObjectList[i].scope == scope || scope == kAudioObjectPropertyScopeGlobal));
-            }
-
-            return count;
-        }
-            break;
-        case kObjectID_Device2:
-        {
-            
-            UInt32 count = 0;
-            for (UInt32 i = 0; i < kDevice2_ObjectListSize; i++)
-            {
-                count += (kDevice2_ObjectList[i].type == kObjectType_Control && (kDevice2_ObjectList[i].scope == scope || scope == kAudioObjectPropertyScopeGlobal));
             }
 
             return count;
@@ -778,7 +709,7 @@ static OSStatus	frontpair_AddDeviceClient(AudioServerPlugInDriverRef inDriver, A
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_AddDeviceClient: bad driver reference");
-	FailWithAction(inDeviceObjectID != kObjectID_Device && inDeviceObjectID != kObjectID_Device2, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_AddDeviceClient: bad device ID");
+	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_AddDeviceClient: bad device ID");
 
 Done:
 	return theAnswer;
@@ -797,7 +728,7 @@ static OSStatus	frontpair_RemoveDeviceClient(AudioServerPlugInDriverRef inDriver
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_RemoveDeviceClient: bad driver reference");
-	FailWithAction(inDeviceObjectID != kObjectID_Device && inDeviceObjectID != kObjectID_Device2, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_RemoveDeviceClient: bad device ID");
+	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_RemoveDeviceClient: bad device ID");
 
 Done:
 	return theAnswer;
@@ -826,7 +757,7 @@ static OSStatus	frontpair_PerformDeviceConfigurationChange(AudioServerPlugInDriv
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_PerformDeviceConfigurationChange: bad driver reference");
-    FailWithAction(inDeviceObjectID != kObjectID_Device && inDeviceObjectID != kObjectID_Device2, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_PerformDeviceConfigurationChange: bad device ID");
+    FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_PerformDeviceConfigurationChange: bad device ID");
     switch(inChangeAction)
     {
         case ChangeAction_SetSampleRate:
@@ -873,7 +804,7 @@ static OSStatus	frontpair_AbortDeviceConfigurationChange(AudioServerPlugInDriver
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_PerformDeviceConfigurationChange: bad driver reference");
-	FailWithAction(inDeviceObjectID != kObjectID_Device && inDeviceObjectID != kObjectID_Device2, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_PerformDeviceConfigurationChange: bad device ID");
+	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_PerformDeviceConfigurationChange: bad device ID");
 
 Done:
 	return theAnswer;
@@ -906,7 +837,6 @@ static Boolean	frontpair_HasProperty(AudioServerPlugInDriverRef inDriver, AudioO
 			break;
 		
 		case kObjectID_Device:
-        case kObjectID_Device2:
 			theAnswer = frontpair_HasDeviceProperty(inDriver, inObjectID, inClientProcessID, inAddress);
 			break;
 		
@@ -948,7 +878,6 @@ static OSStatus	frontpair_IsPropertySettable(AudioServerPlugInDriverRef inDriver
 			break;
 		
 		case kObjectID_Device:
-        case kObjectID_Device2:
 			theAnswer = frontpair_IsDevicePropertySettable(inDriver, inObjectID, inClientProcessID, inAddress, outIsSettable);
 			break;
 		
@@ -993,7 +922,6 @@ static OSStatus	frontpair_GetPropertyDataSize(AudioServerPlugInDriverRef inDrive
 			break;
 		
 		case kObjectID_Device:
-        case kObjectID_Device2:
 			theAnswer = frontpair_GetDevicePropertyDataSize(inDriver, inObjectID, inClientProcessID, inAddress, inQualifierDataSize, inQualifierData, outDataSize);
 			break;
 		
@@ -1039,7 +967,6 @@ static OSStatus	frontpair_GetPropertyData(AudioServerPlugInDriverRef inDriver, A
 			break;
 		
 		case kObjectID_Device:
-        case kObjectID_Device2:
 			theAnswer = frontpair_GetDevicePropertyData(inDriver, inObjectID, inClientProcessID, inAddress, inQualifierDataSize, inQualifierData, inDataSize, outDataSize, outData);
 			break;
 		
@@ -1083,7 +1010,6 @@ static OSStatus	frontpair_SetPropertyData(AudioServerPlugInDriverRef inDriver, A
 			break;
 		
 		case kObjectID_Device:
-        case kObjectID_Device2:
 			theAnswer = frontpair_SetDevicePropertyData(inDriver, inObjectID, inClientProcessID, inAddress, inQualifierDataSize, inQualifierData, inDataSize, inData, &theNumberPropertiesChanged, theChangedAddresses);
 			break;
 		
@@ -1249,7 +1175,7 @@ static OSStatus	frontpair_GetPlugInPropertyDataSize(AudioServerPlugInDriverRef i
 		case kAudioPlugInPropertyDeviceList:
 			if(gBox_Acquired)
 			{
-				*outDataSize = sizeof(AudioClassID)*2;
+				*outDataSize = sizeof(AudioClassID)*1;
 			}
 			else
 			{
@@ -1417,21 +1343,16 @@ static OSStatus	frontpair_GetPlugInPropertyData(AudioServerPlugInDriverRef inDri
 			
 			//	Clamp that to the number of devices this driver implements (which is just 1 if the
 			//	box has been acquired)
-			if(theNumberItemsToFetch > (gBox_Acquired ? 2 : 0))
+			if(theNumberItemsToFetch > (gBox_Acquired ? 1 : 0))
 			{
-				theNumberItemsToFetch = (gBox_Acquired ? 2 : 0);
+				theNumberItemsToFetch = (gBox_Acquired ? 1 : 0);
 			}
 			
 			//	Write the devices' object IDs into the return value
-			if(theNumberItemsToFetch > 1)
+			if(theNumberItemsToFetch > 0)
 			{
 				((AudioObjectID*)outData)[0] = kObjectID_Device;
-                ((AudioObjectID*)outData)[1] = kObjectID_Device2;
 			}
-            else if(theNumberItemsToFetch > 0)
-            {
-                ((AudioObjectID*)outData)[0] = kObjectID_Device;
-            }
 			
 			//	Return how many bytes we wrote to
 			*outDataSize = theNumberItemsToFetch * sizeof(AudioClassID);
@@ -1450,23 +1371,17 @@ static OSStatus	frontpair_GetPlugInPropertyData(AudioServerPlugInDriverRef inDri
             
 			
 			CFStringRef deviceUID = get_device_uid();
-            CFStringRef device2UID = get_device2_uid();
 
 			if(CFStringCompare(*((CFStringRef*)inQualifierData), deviceUID, 0) == kCFCompareEqualTo)
 			{
 				*((AudioObjectID*)outData) = kObjectID_Device;
 			}
-            else if(CFStringCompare(*((CFStringRef*)inQualifierData), device2UID, 0) == kCFCompareEqualTo)
-            {
-                *((AudioObjectID*)outData) = kObjectID_Device2;
-            }
 			else
 			{
 				*((AudioObjectID*)outData) = kAudioObjectUnknown;
 			}
 			*outDataSize = sizeof(AudioObjectID);
 			CFRelease(deviceUID);
-            CFRelease(device2UID);
 			break;
 			
 		case kAudioPlugInPropertyResourceBundle:
@@ -1717,7 +1632,7 @@ static OSStatus	frontpair_GetBoxPropertyDataSize(AudioServerPlugInDriverRef inDr
 		case kAudioBoxPropertyDeviceList:
 			{
 				pthread_mutex_lock(&gPlugIn_StateMutex);
-				*outDataSize = gBox_Acquired ? sizeof(AudioObjectID) * 2 : 0;
+				*outDataSize = gBox_Acquired ? sizeof(AudioObjectID) * 1 : 0;
 				pthread_mutex_unlock(&gPlugIn_StateMutex);
 			}
 			break;
@@ -1900,17 +1815,8 @@ static OSStatus	frontpair_GetBoxPropertyData(AudioServerPlugInDriverRef inDriver
                 }
                 else
                 {
-                    if (inDataSize >= sizeof(AudioObjectID) * 2)
-                    {
-                        ((AudioObjectID*)outData)[0] = kObjectID_Device;
-                        ((AudioObjectID*)outData)[1] = kObjectID_Device2;
-                        *outDataSize = sizeof(AudioObjectID) * 2;
-                    }
-                    else
-                    {
-                        ((AudioObjectID*)outData)[0] = kObjectID_Device;
-                        *outDataSize = sizeof(AudioObjectID) * 1;
-                    }
+                    ((AudioObjectID*)outData)[0] = kObjectID_Device;
+                    *outDataSize = sizeof(AudioObjectID) * 1;
                 }
 			}
 			else
@@ -2046,7 +1952,7 @@ static Boolean	frontpair_HasDeviceProperty(AudioServerPlugInDriverRef inDriver, 
 	//	check the arguments
 	FailIf(inDriver != gAudioServerPlugInDriverRef, Done, "frontpair_HasDeviceProperty: bad driver reference");
 	FailIf(inAddress == NULL, Done, "frontpair_HasDeviceProperty: no address");
-	FailIf(inObjectID != kObjectID_Device && inObjectID != kObjectID_Device2, Done, "frontpair_HasDeviceProperty: not the device object");
+	FailIf(inObjectID != kObjectID_Device, Done, "frontpair_HasDeviceProperty: not the device object");
 	
 	//	Note that for each object, this driver implements all the required properties plus a few
 	//	extras that are useful but not required. There is more detailed commentary about each
@@ -2104,7 +2010,7 @@ static OSStatus	frontpair_IsDevicePropertySettable(AudioServerPlugInDriverRef in
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_IsDevicePropertySettable: bad driver reference");
 	FailWithAction(inAddress == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "frontpair_IsDevicePropertySettable: no address");
 	FailWithAction(outIsSettable == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "frontpair_IsDevicePropertySettable: no place to put the return value");
-	FailWithAction(inObjectID != kObjectID_Device && inObjectID != kObjectID_Device2, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_IsDevicePropertySettable: not the device object");
+	FailWithAction(inObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_IsDevicePropertySettable: not the device object");
 	
 	//	Note that for each object, this driver implements all the required properties plus a few
 	//	extras that are useful but not required. There is more detailed commentary about each
@@ -2165,7 +2071,7 @@ static OSStatus	frontpair_GetDevicePropertyDataSize(AudioServerPlugInDriverRef i
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_GetDevicePropertyDataSize: bad driver reference");
 	FailWithAction(inAddress == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "frontpair_GetDevicePropertyDataSize: no address");
 	FailWithAction(outDataSize == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "frontpair_GetDevicePropertyDataSize: no place to put the return value");
-	FailWithAction(inObjectID != kObjectID_Device && inObjectID != kObjectID_Device2, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_GetDevicePropertyDataSize: not the device object");
+	FailWithAction(inObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_GetDevicePropertyDataSize: not the device object");
 	
 	//	Note that for each object, this driver implements all the required properties plus a few
 	//	extras that are useful but not required. There is more detailed commentary about each
@@ -2299,7 +2205,7 @@ static OSStatus	frontpair_GetDevicePropertyData(AudioServerPlugInDriverRef inDri
 	FailWithAction(inAddress == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "frontpair_GetDevicePropertyData: no address");
 	FailWithAction(outDataSize == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "frontpair_GetDevicePropertyData: no place to put the return value size");
 	FailWithAction(outData == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "frontpair_GetDevicePropertyData: no place to put the return value");
-	FailWithAction(inObjectID != kObjectID_Device && inObjectID != kObjectID_Device2, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_GetDevicePropertyData: not the device object");
+	FailWithAction(inObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_GetDevicePropertyData: not the device object");
 	
 	//	Note that for each object, this driver implements all the required properties plus a few
 	//	extras that are useful but not required.
@@ -2339,10 +2245,6 @@ static OSStatus	frontpair_GetDevicePropertyData(AudioServerPlugInDriverRef inDri
                     *outDataSize = sizeof(CFStringRef);
                     break;
                     
-                case kObjectID_Device2:
-                    *((CFStringRef*)outData) = get_device2_name();
-                    *outDataSize = sizeof(CFStringRef);
-                    break;
             }
 			break;
 			
@@ -2371,15 +2273,6 @@ static OSStatus	frontpair_GetDevicePropertyData(AudioServerPlugInDriverRef inDri
                     }
                     break;
 
-                case kObjectID_Device2:
-                    for (UInt32 i = 0, k = 0; k < theNumberItemsToFetch; i++)
-                    {
-                        if (kDevice2_ObjectList[i].scope == inAddress->mScope || inAddress->mScope == kAudioObjectPropertyScopeGlobal)
-                        {
-                            ((AudioObjectID*)outData)[k++] = kDevice2_ObjectList[i].id;
-                        }
-                    }
-                    break;
             }
 
 			//	report how much we wrote
@@ -2398,10 +2291,6 @@ static OSStatus	frontpair_GetDevicePropertyData(AudioServerPlugInDriverRef inDri
                     *outDataSize = sizeof(CFStringRef);
                     break;
                     
-                case kObjectID_Device2:
-                    *((CFStringRef*)outData) = get_device2_uid();
-                    *outDataSize = sizeof(CFStringRef);
-                    break;
             }
             
 
@@ -2454,9 +2343,6 @@ static OSStatus	frontpair_GetDevicePropertyData(AudioServerPlugInDriverRef inDri
                         ((AudioObjectID*)outData)[0] = kObjectID_Device;
                         break;
                         
-                    case kObjectID_Device2:
-                        ((AudioObjectID*)outData)[0] = kObjectID_Device2;
-                        break;
                 }
 				
 			}
@@ -2498,9 +2384,6 @@ static OSStatus	frontpair_GetDevicePropertyData(AudioServerPlugInDriverRef inDri
             switch (inObjectID) {
                 case kObjectID_Device:
                     *((UInt32*)outData) = ((gDevice_IOIsRunning > 0) > 0) ? 1 : 0;
-                    break;
-                case kObjectID_Device2:
-                    *((UInt32*)outData) = ((gDevice2_IOIsRunning > 0) > 0) ? 1 : 0;
                     break;
                 default:
                     *((UInt32*)outData) = 0;
@@ -2558,16 +2441,6 @@ static OSStatus	frontpair_GetDevicePropertyData(AudioServerPlugInDriverRef inDri
                     }
                     break;
 
-                case kObjectID_Device2:
-                    for (UInt32 i = 0, k = 0; k < theNumberItemsToFetch; i++)
-                    {
-                        if ((kDevice2_ObjectList[i].type == kObjectType_Stream) &&
-                            (kDevice2_ObjectList[i].scope == inAddress->mScope || inAddress->mScope == kAudioObjectPropertyScopeGlobal))
-                        {
-                            ((AudioObjectID*)outData)[k++] = kDevice2_ObjectList[i].id;
-                        }
-                    }
-                    break;
             }
 
 			//	report how much we wrote
@@ -2596,15 +2469,6 @@ static OSStatus	frontpair_GetDevicePropertyData(AudioServerPlugInDriverRef inDri
                     pthread_mutex_unlock(&gPlugIn_StateMutex);
                     break;
 
-                case kObjectID_Device2:
-                    for (UInt32 i = 0, k = 0; k < theNumberItemsToFetch; i++)
-                    {
-                        if (kDevice_ObjectList[i].type == kObjectType_Control)
-                        {
-                            ((AudioObjectID*)outData)[k++] = kDevice2_ObjectList[i].id;
-                        }
-                    }
-                    break;
             }
 
 			//	report how much we wrote
@@ -2665,9 +2529,6 @@ static OSStatus	frontpair_GetDevicePropertyData(AudioServerPlugInDriverRef inDri
                     *((UInt32*)outData) = kDevice_IsHidden;
                     break;
                 
-                case kObjectID_Device2:
-                    *((UInt32*)outData) = kDevice2_IsHidden;
-                    break;
             }
 			*outDataSize = sizeof(UInt32);
 			break;
@@ -2746,7 +2607,7 @@ static OSStatus	frontpair_SetDevicePropertyData(AudioServerPlugInDriverRef inDri
 	FailWithAction(inAddress == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "frontpair_SetDevicePropertyData: no address");
 	FailWithAction(outNumberPropertiesChanged == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "frontpair_SetDevicePropertyData: no place to return the number of properties that changed");
 	FailWithAction(outChangedAddresses == NULL, theAnswer = kAudioHardwareIllegalOperationError, Done, "frontpair_SetDevicePropertyData: no place to return the properties that changed");
-	FailWithAction(inObjectID != kObjectID_Device && inObjectID != kObjectID_Device2, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_SetDevicePropertyData: not the device object");
+	FailWithAction(inObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_SetDevicePropertyData: not the device object");
 	
 	//	initialize the returned number of changed properties
 	*outNumberPropertiesChanged = 0;
@@ -3217,19 +3078,16 @@ static OSStatus	frontpair_StartIO(AudioServerPlugInDriverRef inDriver, AudioObje
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_StartIO: bad driver reference");
-	FailWithAction(inDeviceObjectID != kObjectID_Device && inDeviceObjectID != kObjectID_Device2, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_StartIO: bad device ID");
+	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_StartIO: bad device ID");
     FailWithAction(inDeviceObjectID == kObjectID_Device && gDevice_IOIsRunning == UINT64_MAX, theAnswer = kAudioHardwareIllegalOperationError, Done, "frontpair_StartIO: overflow error.");
-    FailWithAction(inDeviceObjectID == kObjectID_Device2 && gDevice2_IOIsRunning == UINT64_MAX, theAnswer = kAudioHardwareIllegalOperationError, Done, "frontpair_StartIO: overflow error.");
-
 	//	we need to hold the state lock
 	pthread_mutex_lock(&gPlugIn_StateMutex);
 	
     
     if (inDeviceObjectID == kObjectID_Device) { gDevice_IOIsRunning += 1; }
-    if (inDeviceObjectID == kObjectID_Device2) { gDevice2_IOIsRunning += 1; }
     
     // allocate ring buffer
-    if ((gDevice_IOIsRunning || gDevice2_IOIsRunning) && gRingBuffer == NULL)
+    if (gDevice_IOIsRunning && gRingBuffer == NULL)
     {
         gDevice_NumberTimeStamps = 0;
         gDevice_AnchorSampleTime = 0;
@@ -3258,19 +3116,16 @@ static OSStatus	frontpair_StopIO(AudioServerPlugInDriverRef inDriver, AudioObjec
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_StopIO: bad driver reference");
-	FailWithAction(inDeviceObjectID != kObjectID_Device && inDeviceObjectID != kObjectID_Device2, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_StopIO: bad device ID");
+	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_StopIO: bad device ID");
     FailWithAction(inDeviceObjectID == kObjectID_Device && gDevice_IOIsRunning == 0, theAnswer = kAudioHardwareIllegalOperationError, Done, "frontpair_StartIO: underflow error.");
-    FailWithAction(inDeviceObjectID == kObjectID_Device2 && gDevice2_IOIsRunning == 0, theAnswer = kAudioHardwareIllegalOperationError, Done, "frontpair_StartIO: underflow error.");
-
 	//	we need to hold the state lock
 	pthread_mutex_lock(&gPlugIn_StateMutex);
 	
     
     if (inDeviceObjectID == kObjectID_Device) { gDevice_IOIsRunning -= 1; }
-    if (inDeviceObjectID == kObjectID_Device2) { gDevice2_IOIsRunning -= 1; }
     
     // free the ring buffer
-    if (!gDevice_IOIsRunning && !gDevice2_IOIsRunning && gRingBuffer != NULL)
+    if (!gDevice_IOIsRunning && gRingBuffer != NULL)
     {
         free(gRingBuffer);
         gRingBuffer = NULL;
@@ -3307,7 +3162,7 @@ static OSStatus	frontpair_GetZeroTimeStamp(AudioServerPlugInDriverRef inDriver, 
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_GetZeroTimeStamp: bad driver reference");
-	FailWithAction(inDeviceObjectID != kObjectID_Device && inDeviceObjectID != kObjectID_Device2, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_GetZeroTimeStamp: bad device ID");
+	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_GetZeroTimeStamp: bad device ID");
 
 	//	we need to hold the locks
 	pthread_mutex_lock(&gDevice_IOMutex);
@@ -3356,7 +3211,7 @@ static OSStatus	frontpair_WillDoIOOperation(AudioServerPlugInDriverRef inDriver,
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_WillDoIOOperation: bad driver reference");
-	FailWithAction(inDeviceObjectID != kObjectID_Device && inDeviceObjectID != kObjectID_Device2, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_WillDoIOOperation: bad device ID");
+	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_WillDoIOOperation: bad device ID");
 
 	//	figure out if we support the operation
 	bool willDo = false;
@@ -3401,7 +3256,7 @@ static OSStatus	frontpair_BeginIOOperation(AudioServerPlugInDriverRef inDriver, 
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_BeginIOOperation: bad driver reference");
-	FailWithAction(inDeviceObjectID != kObjectID_Device && inDeviceObjectID != kObjectID_Device2, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_BeginIOOperation: bad device ID");
+	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_BeginIOOperation: bad device ID");
 
 Done:
 	return theAnswer;
@@ -3418,7 +3273,7 @@ static OSStatus	frontpair_DoIOOperation(AudioServerPlugInDriverRef inDriver, Aud
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_DoIOOperation: bad driver reference");
-	FailWithAction(inDeviceObjectID != kObjectID_Device && inDeviceObjectID != kObjectID_Device2, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_DoIOOperation: bad device ID");
+	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_DoIOOperation: bad device ID");
 	FailWithAction((inStreamObjectID != kObjectID_Stream_Input) && (inStreamObjectID != kObjectID_Stream_Output), theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_DoIOOperation: bad stream ID");
 
     // Calculate the ring buffer offsets and splits.
@@ -3502,7 +3357,7 @@ static OSStatus	frontpair_EndIOOperation(AudioServerPlugInDriverRef inDriver, Au
 	
 	//	check the arguments
 	FailWithAction(inDriver != gAudioServerPlugInDriverRef, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_EndIOOperation: bad driver reference");
-	FailWithAction(inDeviceObjectID != kObjectID_Device && inDeviceObjectID != kObjectID_Device2, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_EndIOOperation: bad device ID");
+	FailWithAction(inDeviceObjectID != kObjectID_Device, theAnswer = kAudioHardwareBadObjectError, Done, "frontpair_EndIOOperation: bad device ID");
 
 Done:
 	return theAnswer;
