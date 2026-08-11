@@ -40,8 +40,9 @@ rekordbox master ─────┘                                      (holds 
 ```
 
 The summing happens in the iD14; `frontpaird` relocates the result and the driver presents it where
-Zoom looks. The helper reads the iD14's clock and writes the driver's host clock — two independent
-clocks — so a slack ring buffer absorbs the drift. Latency is irrelevant on the send path.
+Zoom looks. The helper measures the iD14's true clock and pushes it to the driver, so frontpair
+ticks at the iD14's rate and the ring between the helper's two callbacks never drifts — no
+resampling. Latency is irrelevant on the send path, so the ring runs generously primed.
 
 The loopback source is chosen with the `LB` badge in the iD Mixer's master section (DAW 1+2, DAW
 3+4, DAW 5+6, Master Mix, Cue A, Cue B). It must **exclude `DAW 1+2`** — Zoom's own output — or
@@ -50,13 +51,15 @@ participants hear themselves back.
 ## Build & run
 
 ```
-make                        # driver + helper
-make install                # driver -> /Library/Audio/Plug-Ins/HAL (sudo, restarts coreaudiod)
-open build/frontpaird.app   # first launch: approve the one-time microphone prompt
-make install-helper         # app -> /Applications + login-item LaunchAgent
+brew install --cask rossgrat/tap/frontpair   # driver + helper + login agent
+open /Applications/frontpaird.app            # once: approve the microphone prompt
 ```
 
-Then pick **frontpair** as the microphone in Zoom.
+Or from source: `make pkg && make install-pkg`. `make install` reinstalls just the driver while
+iterating; `make` builds both components without installing.
+
+Then pick **frontpair** as the microphone in Zoom, and enable **Original Sound / high-fidelity
+music mode** with echo cancellation off — otherwise Zoom's voice processing gates the music.
 
 `make tests` builds two tools: `loopcheck` (writes a sine to the driver, confirms it returns on the
 input) and `readcheck <uid> [seconds]` (reports the signal on any device — point it at
@@ -65,10 +68,10 @@ removes everything.
 
 ## Configuration
 
-The helper's entire config is five constants at the top of `helper/frontpaird.c`: `kInputDeviceUID`,
-`kInputFirstChannel` (10 for the iD14's inputs 11+12), `kOutputDeviceUID`, `kChannels`,
-`kRingFrames`. It ships pointed at the built-in microphone as a stand-in; set the first two to the
-iD14 once its UID is known.
+The helper's entire config is the constants at the top of `helper/frontpaird.c`:
+`kInputDeviceMatch` (substring of the interface's name, so it survives re-plugging),
+`kInputFirstChannel` (10 = the iD14's inputs 11+12), `kOutputDeviceUID`, `kChannels`, and
+`kRingFrames`.
 
 ## Prerequisite
 
@@ -89,9 +92,13 @@ iD14 loopback (LB source = DAW 5+6), reached `frontpair`'s input as continuous a
   the interface's true clock and pushes it to the driver, re-anchoring on any rate change or IO
   restart. Measured the iD14 at a steady 44105 Hz (its crystal is ~120 ppm fast) with the ring fill
   pinned flat — **drift absent, not corrected**. Set `FRONTPAIRD_VERBOSE=1` to log rate and ring fill.
-- **Remaining** — a Zoom acceptance call, an hour-long soak to confirm the fill never wanders, and
-  Homebrew packaging for install-and-forget (a Cask installing a `.pkg`, not a formula — the driver
-  needs a root install and a `coreaudiod` restart).
+- **Zoom** — confirmed: participants hear the master, with Original Sound / high-fidelity music
+  mode on. Zoom's codec is the quality ceiling; the bridge itself is bit-exact.
+- **Packaging** — a Cask installing a `.pkg` (not a formula: the driver needs a root install and a
+  `coreaudiod` restart).
+- **Remaining** — an hour-long soak to confirm the ring fill never wanders, and the mic path: with
+  a mic on input 1, repoint the LB source at a mix containing both it and the master. No code
+  changes needed for that; the iD14 sums in hardware.
 
 ## Environment
 
@@ -104,7 +111,7 @@ Established 2026-08-10, re-verify — hardware and OS drift:
 ## Stack
 
 C, built with `clang` against system CoreAudio. No dependencies, no package manager. The driver
-retains MIT attribution to BlackHole for what remains of it.
+is a derivative of BlackHole and is therefore GPLv3; see LICENSE.
 
 ## Relationship to deckbridge
 

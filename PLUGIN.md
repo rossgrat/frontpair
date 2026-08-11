@@ -185,7 +185,7 @@ targets.
 
 ## Build strategy: sculpt down from BlackHole
 
-Decided 2026-08-11. Start from a **BlackHole fork** (one MIT C file, 4,626 lines, last commit
+Decided 2026-08-11. Start from a **BlackHole fork** (one GPLv3 C file, 4,626 lines, last commit
 2026-08-10) and *delete until minimal*, rather than assemble from scratch. Rationale: Apple's own
 do-nothing example (`NullAudio.c`) is ~90% of BlackHole's size by statement count (1,493 vs 1,686
 semicolons; 490 vs 532 property case labels) — the bulk is the mandatory property protocol, not
@@ -222,11 +222,11 @@ In deletion order, each cut followed by rebuild + reload + device still listed i
    switches collapse to one entry.
 
 Expected end state: one C file around 2,500–3,000 lines, still recognizably BlackHole-derived
-(MIT attribution retained in the license header).
+(GPLv3; BlackHole's copyright and license notice retained).
 
 ### Capture module (spikes S2–S3)
 
-New file, `capture.c`, plain C, patterned on ProxyAudioDevice's MIT `shared/AudioDevice.cpp`
+New file, `capture.c`, plain C, patterned on ProxyAudioDevice's `shared/AudioDevice.cpp`
 (enumeration by UID, `AudioDeviceCreateIOProcID`/`AudioDeviceStart` lifecycle at its lines
 183–216, property listeners for device arrival/removal). Rules learned from their code:
 

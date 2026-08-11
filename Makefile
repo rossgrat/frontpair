@@ -1,15 +1,19 @@
+VERSION   := 0.1.0
+
 HAL_DIR   := /Library/Audio/Plug-Ins/HAL
 APP_DIR   := /Applications
-AGENT     := $(HOME)/Library/LaunchAgents/dev.grattafiori.frontpaird.plist
+AGENT_DIR := /Library/LaunchAgents
+AGENT     := dev.grattafiori.frontpaird.plist
 BUILD     := build
 
 DRIVER    := $(BUILD)/frontpair.driver
 APP       := $(BUILD)/frontpaird.app
+PKG       := $(BUILD)/frontpair-$(VERSION).pkg
 
 CFLAGS := -O2 -Wall -Wextra -Wno-unused-parameter -fmodules
 LDLIBS := -framework CoreAudio -framework CoreFoundation
 
-.PHONY: all driver helper tests install install-helper uninstall check clean
+.PHONY: all driver helper tests pkg install install-pkg uninstall check clean
 
 all: driver helper
 
@@ -22,6 +26,7 @@ $(DRIVER): driver/frontpair.c driver/Info.plist
 	cp driver/Info.plist $(DRIVER)/Contents/Info.plist
 	codesign --force --sign - $(DRIVER)
 
+# Driver only, for iterating. A full install is `make install-pkg`.
 install: $(DRIVER)
 	sudo rm -rf $(HAL_DIR)/frontpair.driver
 	sudo cp -R $(DRIVER) $(HAL_DIR)/frontpair.driver
@@ -37,14 +42,23 @@ $(APP): helper/frontpaird.c helper/Info.plist
 	cp helper/Info.plist $(APP)/Contents/Info.plist
 	codesign --force --sign - $(APP)
 
-# Installs the app and a LaunchAgent so it starts at login. Launch once from Finder first
-# (open $(APP_DIR)/frontpaird.app) to trigger the one-time microphone prompt.
-install-helper: $(APP)
-	rm -rf $(APP_DIR)/frontpaird.app
-	cp -R $(APP) $(APP_DIR)/frontpaird.app
-	cp helper/dev.grattafiori.frontpaird.plist $(AGENT)
-	launchctl unload $(AGENT) 2>/dev/null || true
-	launchctl load $(AGENT)
+# ---- installer package (driver + helper + login agent) ----
+pkg: $(PKG)
+
+$(PKG): $(DRIVER) $(APP) packaging/postinstall packaging/$(AGENT)
+	rm -rf $(BUILD)/pkgroot $(BUILD)/pkgscripts
+	mkdir -p $(BUILD)/pkgroot$(HAL_DIR) $(BUILD)/pkgroot$(APP_DIR) $(BUILD)/pkgroot$(AGENT_DIR) $(BUILD)/pkgscripts
+	cp -R $(DRIVER) $(BUILD)/pkgroot$(HAL_DIR)/frontpair.driver
+	cp -R $(APP) $(BUILD)/pkgroot$(APP_DIR)/frontpaird.app
+	cp packaging/$(AGENT) $(BUILD)/pkgroot$(AGENT_DIR)/$(AGENT)
+	cp packaging/postinstall $(BUILD)/pkgscripts/postinstall
+	chmod +x $(BUILD)/pkgscripts/postinstall
+	pkgbuild --root $(BUILD)/pkgroot --scripts $(BUILD)/pkgscripts \
+		--identifier dev.grattafiori.frontpair --version $(VERSION) \
+		--install-location / $(PKG)
+
+install-pkg: $(PKG)
+	sudo installer -pkg $(PKG) -target /
 
 # ---- verification tools ----
 tests: $(BUILD)/loopcheck $(BUILD)/readcheck
@@ -61,10 +75,11 @@ check:
 	@system_profiler SPAudioDataType | grep -A4 -i frontpair || echo "frontpair: not present"
 
 uninstall:
+	-launchctl bootout gui/$$(id -u)/dev.grattafiori.frontpaird 2>/dev/null
+	sudo rm -f $(AGENT_DIR)/$(AGENT)
+	sudo rm -rf $(APP_DIR)/frontpaird.app
 	sudo rm -rf $(HAL_DIR)/frontpair.driver
-	launchctl unload $(AGENT) 2>/dev/null || true
-	rm -f $(AGENT)
-	rm -rf $(APP_DIR)/frontpaird.app
+	sudo pkgutil --forget dev.grattafiori.frontpair 2>/dev/null || true
 	sudo killall coreaudiod
 
 clean:

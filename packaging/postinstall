@@ -1,0 +1,15 @@
+#!/bin/bash
+# Load the new driver and start the helper for the console user.
+set -e
+
+killall coreaudiod 2>/dev/null || true
+
+# The agent must run in the user's GUI session — that is what lets it hold a microphone grant.
+console_user=$(stat -f %Su /dev/console)
+console_uid=$(id -u "$console_user")
+if [ -n "$console_uid" ] && [ "$console_user" != "root" ]; then
+    launchctl bootout "gui/$console_uid/dev.grattafiori.frontpaird" 2>/dev/null || true
+    launchctl bootstrap "gui/$console_uid" /Library/LaunchAgents/dev.grattafiori.frontpaird.plist 2>/dev/null || true
+fi
+
+exit 0

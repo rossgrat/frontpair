@@ -670,6 +670,10 @@ static OSStatus	frontpair_PerformDeviceConfigurationChange(AudioServerPlugInDriv
             Float64 theHostClockFrequency = (Float64)theTimeBaseInfo.denom / (Float64)theTimeBaseInfo.numer;
             theHostClockFrequency *= 1000000000.0;
             gDevice_HostTicksPerFrame = theHostClockFrequency / gDevice_SampleRate;
+
+            //	the helper's measured rate belongs to the old sample rate; fall back to nominal
+            //	until it re-measures, rather than ticking at a stale rate
+            atomic_store_explicit(&gExternalTicksBits, 0, memory_order_relaxed);
             
             //	unlock the state mutex
             pthread_mutex_unlock(&gPlugIn_StateMutex);
