@@ -6,16 +6,20 @@ If you have also read `~/repos/deckbridge/CLAUDE.md`, note that its no-code tuto
 scoped to that project alone and has no force here. The two solve a similar problem under
 deliberately different constraints; `README.md` explains why.
 
-## Before writing anything
+## State
 
-Answer open question 1 in `README.md` — whether Zoom can select BlackHole as its microphone while
-BlackHole belongs to an aggregate device. The entire design depends on it and it has not been
-verified. Test it, don't assume it.
+Architecture settled and built: a virtual loopback **driver** (`driver/`) plus a capture **helper**
+(`helper/`) that holds the microphone grant the driver cannot get. `README.md` explains the split;
+`PLUGIN.md` records why the single-plug-in design was killed (TCC, spike S3). The next real work
+needs the iD14 plugged in — see the Status section of `README.md` and sections C–E of
+`QUESTIONS.md`.
 
 ## Conventions
 
 - C against system CoreAudio. No third-party dependencies — if one seems necessary, say so before
   adding it.
+- `make` builds driver + helper; `make tests` builds the verifiers. Installing touches the system
+  (sudo, restarts coreaudiod) — hand those commands to Ross rather than assuming they ran.
 - Simplest thing that works; no speculative abstraction
 - Comments explain *why*, never *what*. Default to none.
 
