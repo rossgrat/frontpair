@@ -163,10 +163,7 @@ static AudioServerPlugInHostRef     gPlugIn_Host                        = NULL;
 
 static CFStringRef                  gBox_Name                           = NULL;
 
-#ifndef kBox_Aquired
-#define                             kBox_Aquired                 	true
-#endif
-static Boolean                      gBox_Acquired                       = kBox_Aquired;
+static Boolean                      gBox_Acquired                       = true;
 
 
 static pthread_mutex_t              gDevice_IOMutex                     = PTHREAD_MUTEX_INITIALIZER;
@@ -532,41 +529,7 @@ static OSStatus	frontpair_Initialize(AudioServerPlugInDriverRef inDriver, AudioS
 	//	store the AudioServerPlugInHostRef
 	gPlugIn_Host = inHost;
 
-	//	initialize the box acquired property from the settings
-	CFPropertyListRef theSettingsData = NULL;
-	gPlugIn_Host->CopyFromStorage(gPlugIn_Host, CFSTR("box acquired"), &theSettingsData);
-	if(theSettingsData != NULL)
-	{
-		if(CFGetTypeID(theSettingsData) == CFBooleanGetTypeID())
-		{
-			gBox_Acquired = CFBooleanGetValue((CFBooleanRef)theSettingsData);
-		}
-		else if(CFGetTypeID(theSettingsData) == CFNumberGetTypeID())
-		{
-			SInt32 theValue = 0;
-			CFNumberGetValue((CFNumberRef)theSettingsData, kCFNumberSInt32Type, &theValue);
-			gBox_Acquired = theValue ? 1 : 0;
-		}
-		CFRelease(theSettingsData);
-	}
-	
-	//	initialize the box name from the settings
-	gPlugIn_Host->CopyFromStorage(gPlugIn_Host, CFSTR("box acquired"), &theSettingsData);
-	if(theSettingsData != NULL)
-	{
-		if(CFGetTypeID(theSettingsData) == CFStringGetTypeID())
-		{
-			gBox_Name = (CFStringRef)theSettingsData;
-			CFRetain(gBox_Name);
-		}
-		CFRelease(theSettingsData);
-	}
-	
-	//	set the box name directly as a last resort
-	if(gBox_Name == NULL)
-	{
-		gBox_Name = CFSTR("BlackHole Box");
-	}
+	gBox_Name = CFSTR("frontpair Box");
 	
 	//	calculate the host ticks per frame
 	struct mach_timebase_info theTimeBaseInfo;
@@ -1816,9 +1779,7 @@ static OSStatus	frontpair_SetBoxPropertyData(AudioServerPlugInDriverRef inDriver
 				pthread_mutex_lock(&gPlugIn_StateMutex);
 				if(gBox_Acquired != (*((UInt32*)inData) != 0))
 				{
-					//	the new value is different from the old value, so save it
 					gBox_Acquired = *((UInt32*)inData) != 0;
-					gPlugIn_Host->WriteToStorage(gPlugIn_Host, CFSTR("box acquired"), gBox_Acquired ? kCFBooleanTrue : kCFBooleanFalse);
 					
 					//	and it means that this property and the device list property have changed
 					*outNumberPropertiesChanged = 2;
