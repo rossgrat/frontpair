@@ -1,4 +1,4 @@
-VERSION   := 0.1.1
+VERSION   := 0.1.2
 
 HAL_DIR   := /Library/Audio/Plug-Ins/HAL
 APP_DIR   := /Applications
@@ -29,6 +29,8 @@ $(DRIVER_BIN): driver/frontpair.c driver/Info.plist
 	@mkdir -p $(DRIVER)/Contents/MacOS
 	clang $(CFLAGS) -bundle -o $(DRIVER)/Contents/MacOS/frontpair driver/frontpair.c $(LDLIBS)
 	cp driver/Info.plist $(DRIVER)/Contents/Info.plist
+	@plutil -replace CFBundleShortVersionString -string $(VERSION) $(DRIVER)/Contents/Info.plist
+	@plutil -replace CFBundleVersion -string $(VERSION) $(DRIVER)/Contents/Info.plist
 	codesign --force --sign - $(DRIVER)
 
 # Driver only, for iterating. A full install is `make install-pkg`.
@@ -45,6 +47,8 @@ $(APP_BIN): helper/frontpaird.c helper/Info.plist
 	@mkdir -p $(APP)/Contents/MacOS
 	clang $(CFLAGS) -o $(APP)/Contents/MacOS/frontpaird helper/frontpaird.c $(LDLIBS)
 	cp helper/Info.plist $(APP)/Contents/Info.plist
+	@plutil -replace CFBundleShortVersionString -string $(VERSION) $(APP)/Contents/Info.plist
+	@plutil -replace CFBundleVersion -string $(VERSION) $(APP)/Contents/Info.plist
 	codesign --force --sign - $(APP)
 
 # ---- installer package (driver + helper + login agent) ----

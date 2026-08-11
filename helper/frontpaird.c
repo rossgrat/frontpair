@@ -7,18 +7,25 @@
 // app sets), then measures the interface's true clock and pushes it to frontpair via a custom
 // property. frontpair then ticks at the interface's rate, so the ring between this process's two
 // IO callbacks never drifts — no resampling, drift absent.
+//
+// Runs as a LaunchAgent, so it waits for the interface rather than exiting when it is absent:
+// exiting would make launchd respawn it forever.
+//
+//   log stream --debug --predicate 'subsystem == "dev.grattafiori.frontpair"'
 
 #include <CoreAudio/AudioHardware.h>
 #include <dispatch/dispatch.h>
+#include <fcntl.h>
 #include <mach/mach_time.h>
 #include <math.h>
+#include <os/log.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <fcntl.h>
 #include <sys/file.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 // ---- configuration: the entire config surface ----
@@ -28,6 +35,7 @@
 #define kChannels          2u
 #define kRingFrames        16384u           // power of two
 #define kMinBaselineFrames 24000.0          // ~0.5s before a clock estimate is trustworthy
+#define kSupportDir        "Library/Application Support/dev.grattafiori.frontpaird"
 
 enum { kFrontpairProperty_ClockTicks = 'fpck' };  // must match the driver
 
@@ -41,9 +49,22 @@ static _Atomic uint32_t  gReadFrame;
 static _Atomic uint64_t  gTicksBits;
 static _Atomic int       gResetAnchor;      // rate changed or IO restarted: re-anchor the estimate
 static _Atomic double    gFollowRate;       // nominal rate frontpair is currently matched to
-static AudioObjectID     gInput, gOutput;
-static dispatch_queue_t  gWorkQueue;        // property writes that must not block a HAL thread
-static int               gVerbose;
+
+// Bridge state. Only ever touched on gWorkQueue.
+static AudioObjectID     gInput = kAudioObjectUnknown;
+static AudioObjectID     gOutput = kAudioObjectUnknown;
+static AudioDeviceIOProcID gInProc, gOutProc;
+static int               gBridgeRunning;
+
+static dispatch_queue_t  gWorkQueue;        // all device work; never a HAL callback thread
+static os_log_t          gLog;
+
+static const AudioObjectPropertyAddress kRateAddr =
+    { kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+static const AudioObjectPropertyAddress kDeviceListAddr =
+    { kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+
+// ---- audio ----
 
 // Both interleaved (one buffer, N channels) and planar (N buffers) layouts occur; walk the list
 // rather than assuming either.
@@ -159,16 +180,17 @@ static OSStatus output_cb(AudioObjectID d, const AudioTimeStamp* now, const Audi
     return noErr;
 }
 
+// ---- devices ----
+
 static double get_nominal_rate(AudioObjectID dev)
 {
-    AudioObjectPropertyAddress a = { kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
     Float64 r = 0; UInt32 s = sizeof(r);
-    if(AudioObjectGetPropertyData(dev, &a, 0, NULL, &s, &r) != noErr) return 0.0;
+    if(AudioObjectGetPropertyData(dev, &kRateAddr, 0, NULL, &s, &r) != noErr) return 0.0;
     return r;
 }
 
 // Match frontpair to whatever rate the interface is running; the DJ app owns the interface rate.
-// The set is asynchronous, so wait for it to apply — always called off the HAL's threads.
+// The set is asynchronous, so wait for it to apply — always called on gWorkQueue, never a HAL thread.
 static void follow_rate(void)
 {
     double rate = get_nominal_rate(gInput);
@@ -176,16 +198,16 @@ static void follow_rate(void)
     atomic_store_explicit(&gFollowRate, rate, memory_order_relaxed);
     if(get_nominal_rate(gOutput) == rate) return;
 
-    AudioObjectPropertyAddress a = { kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
-    AudioObjectSetPropertyData(gOutput, &a, 0, NULL, sizeof(rate), &rate);
+    AudioObjectSetPropertyData(gOutput, &kRateAddr, 0, NULL, sizeof(rate), &rate);
     for(int i = 0; i < 40 && get_nominal_rate(gOutput) != rate; ++i) usleep(50 * 1000);  // up to ~2s
+    os_log(gLog, "matched frontpair to %{public}.0f Hz", rate);
 }
 
 static OSStatus rate_listener(AudioObjectID dev, UInt32 n, const AudioObjectPropertyAddress* addrs, void* ctx)
 {
     (void)dev; (void)n; (void)addrs; (void)ctx;
     atomic_store_explicit(&gResetAnchor, 1, memory_order_relaxed);
-    dispatch_async(gWorkQueue, ^{ follow_rate(); });  // never block a HAL callback thread
+    dispatch_async(gWorkQueue, ^{ if(gBridgeRunning) follow_rate(); });
     return noErr;
 }
 
@@ -193,6 +215,8 @@ static OSStatus rate_listener(AudioObjectID dev, UInt32 n, const AudioObjectProp
 // rate (which mean the anchor spans a discontinuity).
 static void push_clock(void)
 {
+    if(!gBridgeRunning) return;
+
     uint64_t bits = atomic_load_explicit(&gTicksBits, memory_order_relaxed);
     if(bits == 0) return;
     double ticks;
@@ -217,22 +241,22 @@ static void push_clock(void)
     CFRelease(number);
 
     static int tick = 0;
-    if(gVerbose && ++tick % 20 == 0)  // ~every 5s: a steady fill means no drift
+    if(++tick % 20 == 0)  // ~every 5s: a steady fill means no drift
     {
         int32_t fill = (int32_t)(atomic_load_explicit(&gWriteFrame, memory_order_relaxed)
                                - atomic_load_explicit(&gReadFrame, memory_order_relaxed));
-        fprintf(stderr, "frontpaird: interface %.3f Hz, ring fill %d frames (target %u)\n", hz, fill, kRingFrames / 2);
+        os_log_debug(gLog, "interface %{public}.3f Hz, ring fill %{public}d frames (target %{public}u)",
+                     hz, fill, kRingFrames / 2);
     }
 }
 
 static AudioObjectID device_by_name(const char* needle)
 {
-    AudioObjectPropertyAddress la = { kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
     UInt32 size = 0;
-    if(AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &la, 0, NULL, &size) != noErr) return kAudioObjectUnknown;
+    if(AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &kDeviceListAddr, 0, NULL, &size) != noErr) return kAudioObjectUnknown;
     AudioObjectID* devs = malloc(size);
     if(devs == NULL) return kAudioObjectUnknown;
-    if(AudioObjectGetPropertyData(kAudioObjectSystemObject, &la, 0, NULL, &size, devs) != noErr)
+    if(AudioObjectGetPropertyData(kAudioObjectSystemObject, &kDeviceListAddr, 0, NULL, &size, devs) != noErr)
     {
         free(devs);
         return kAudioObjectUnknown;
@@ -267,40 +291,115 @@ static AudioObjectID device_for_uid(const char* uid)
     return dev;
 }
 
-// Two copies would both drive frontpair's output; the lock is held for the process lifetime.
+// ---- bridge lifecycle (gWorkQueue only) ----
+
+static void stop_bridge(void)
+{
+    if(!gBridgeRunning) return;
+    AudioObjectRemovePropertyListener(gInput, &kRateAddr, rate_listener, NULL);
+    AudioDeviceStop(gInput, gInProc);
+    AudioDeviceStop(gOutput, gOutProc);
+    AudioDeviceDestroyIOProcID(gInput, gInProc);
+    AudioDeviceDestroyIOProcID(gOutput, gOutProc);
+    gInProc = gOutProc = NULL;
+    gBridgeRunning = 0;
+    gInput = gOutput = kAudioObjectUnknown;
+    os_log(gLog, "bridge stopped");
+}
+
+static void start_bridge(void)
+{
+    if(gBridgeRunning) return;
+
+    AudioObjectID in = device_by_name(kInputDeviceMatch);
+    AudioObjectID out = device_for_uid(kOutputDeviceUID);
+    if(in == kAudioObjectUnknown || out == kAudioObjectUnknown) return;  // wait for it to appear
+
+    gInput = in;
+    gOutput = out;
+    follow_rate();
+
+    atomic_store_explicit(&gTicksBits, 0, memory_order_relaxed);
+    atomic_store_explicit(&gResetAnchor, 1, memory_order_relaxed);
+    memset(gRing, 0, sizeof(gRing));
+    atomic_store_explicit(&gReadFrame, 0, memory_order_relaxed);
+    atomic_store_explicit(&gWriteFrame, kRingFrames / 2, memory_order_relaxed);  // prime for drift slack
+
+    if(AudioDeviceCreateIOProcID(gInput, input_cb, NULL, &gInProc) != noErr ||
+       AudioDeviceCreateIOProcID(gOutput, output_cb, NULL, &gOutProc) != noErr)
+    {
+        os_log_error(gLog, "could not create IO procs");
+        if(gInProc) { AudioDeviceDestroyIOProcID(gInput, gInProc); gInProc = NULL; }
+        if(gOutProc) { AudioDeviceDestroyIOProcID(gOutput, gOutProc); gOutProc = NULL; }
+        return;
+    }
+    if(AudioDeviceStart(gInput, gInProc) != noErr || AudioDeviceStart(gOutput, gOutProc) != noErr)
+    {
+        os_log_error(gLog, "could not start IO");
+        AudioDeviceStop(gInput, gInProc);
+        AudioDeviceStop(gOutput, gOutProc);
+        AudioDeviceDestroyIOProcID(gInput, gInProc);
+        AudioDeviceDestroyIOProcID(gOutput, gOutProc);
+        gInProc = gOutProc = NULL;
+        return;
+    }
+
+    AudioObjectAddPropertyListener(gInput, &kRateAddr, rate_listener, NULL);
+    gBridgeRunning = 1;
+    os_log(gLog, "bridging '%{public}s' ch%{public}u+ -> '%{public}s' at %{public}.0f Hz, clock-slaved",
+           kInputDeviceMatch, kInputFirstChannel, kOutputDeviceUID,
+           atomic_load_explicit(&gFollowRate, memory_order_relaxed));
+}
+
+static OSStatus devices_changed(AudioObjectID dev, UInt32 n, const AudioObjectPropertyAddress* addrs, void* ctx)
+{
+    (void)dev; (void)n; (void)addrs; (void)ctx;
+    dispatch_async(gWorkQueue, ^{
+        AudioObjectID in = device_by_name(kInputDeviceMatch);
+        if(in == kAudioObjectUnknown) stop_bridge();
+        else if(gBridgeRunning && in != gInput) { stop_bridge(); start_bridge(); }  // re-plugged
+        else start_bridge();
+    });
+    return noErr;
+}
+
+// ---- startup ----
+
+// Two copies would both drive frontpair's output. The lock lives under the user's Application
+// Support, not /tmp, which is world-writable: anything there can be squatted or symlinked.
 static int claim_single_instance(void)
 {
-    int fd = open("/tmp/frontpaird.lock", O_CREAT | O_RDWR, 0644);
-    if(fd < 0) return 1;  // can't tell; assume we are alone rather than refuse to start
-    return flock(fd, LOCK_EX | LOCK_NB) == 0;
+    const char* home = getenv("HOME");
+    if(home == NULL) return 1;  // can't tell; assume we are alone rather than refuse to start
+
+    char dir[PATH_MAX], path[PATH_MAX];
+    if(snprintf(dir, sizeof(dir), "%s/%s", home, kSupportDir) >= (int)sizeof(dir)) return 1;
+    mkdir(dir, 0700);
+    if(snprintf(path, sizeof(path), "%s/lock", dir) >= (int)sizeof(path)) return 1;
+
+    int fd = open(path, O_CREAT | O_RDWR | O_NOFOLLOW, 0600);
+    if(fd < 0) return 1;
+    return flock(fd, LOCK_EX | LOCK_NB) == 0;  // fd stays open for the process lifetime
 }
 
 int main(void)
 {
-    gVerbose = getenv("FRONTPAIRD_VERBOSE") != NULL;
-    if(!claim_single_instance()) { fprintf(stderr, "frontpaird: already running\n"); return 0; }
+    gLog = os_log_create("dev.grattafiori.frontpair", "helper");
+    if(!claim_single_instance())
+    {
+        os_log(gLog, "already running");
+        return 0;
+    }
+
     gWorkQueue = dispatch_queue_create("dev.grattafiori.frontpaird.work", DISPATCH_QUEUE_SERIAL);
 
-    gInput = device_by_name(kInputDeviceMatch);
-    gOutput = device_for_uid(kOutputDeviceUID);
-    if(gInput == kAudioObjectUnknown)  { fprintf(stderr, "frontpaird: input matching '%s' not found\n", kInputDeviceMatch); return 1; }
-    if(gOutput == kAudioObjectUnknown) { fprintf(stderr, "frontpaird: output '%s' not found\n", kOutputDeviceUID); return 1; }
-
-    follow_rate();
-    AudioObjectPropertyAddress rateAddr = { kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
-    AudioObjectAddPropertyListener(gInput, &rateAddr, rate_listener, NULL);
-
-    atomic_store_explicit(&gWriteFrame, kRingFrames / 2, memory_order_relaxed);  // prime half full for drift slack
-    atomic_store_explicit(&gReadFrame, 0, memory_order_relaxed);
-
-    AudioDeviceIOProcID inProc = NULL, outProc = NULL;
-    if(AudioDeviceCreateIOProcID(gInput, input_cb, NULL, &inProc) != noErr ||
-       AudioDeviceCreateIOProcID(gOutput, output_cb, NULL, &outProc) != noErr)
-    { fprintf(stderr, "frontpaird: could not create IO procs\n"); return 1; }
-    if(AudioDeviceStart(gInput, inProc) != noErr || AudioDeviceStart(gOutput, outProc) != noErr)
-    { fprintf(stderr, "frontpaird: could not start IO\n"); return 1; }
-    fprintf(stderr, "frontpaird: bridging '%s' ch%u+ -> '%s' at %.0f Hz, clock-slaved\n",
-            kInputDeviceMatch, kInputFirstChannel, kOutputDeviceUID, atomic_load_explicit(&gFollowRate, memory_order_relaxed));
+    // Watch the device list so the bridge follows the interface being unplugged and returning,
+    // rather than exiting and leaving launchd to respawn us forever.
+    AudioObjectAddPropertyListener(kAudioObjectSystemObject, &kDeviceListAddr, devices_changed, NULL);
+    dispatch_async(gWorkQueue, ^{
+        start_bridge();
+        if(!gBridgeRunning) os_log(gLog, "waiting for '%{public}s'", kInputDeviceMatch);
+    });
 
     dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, gWorkQueue);
     dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), 250 * NSEC_PER_MSEC, 50 * NSEC_PER_MSEC);
@@ -316,10 +415,8 @@ int main(void)
     sigwait(&set, &sig);
 
     dispatch_source_cancel(timer);
-    AudioObjectRemovePropertyListener(gInput, &rateAddr, rate_listener, NULL);
-    AudioDeviceStop(gInput, inProc);
-    AudioDeviceStop(gOutput, outProc);
-    AudioDeviceDestroyIOProcID(gInput, inProc);
-    AudioDeviceDestroyIOProcID(gOutput, outProc);
+    AudioObjectRemovePropertyListener(kAudioObjectSystemObject, &kDeviceListAddr, devices_changed, NULL);
+    dispatch_sync(gWorkQueue, ^{ stop_bridge(); });
+    os_log(gLog, "exiting on signal %{public}d", sig);
     return 0;
 }

@@ -56,7 +56,16 @@ brew install --cask rossgrat/tap/frontpair   # driver + helper + login agent
 
 The installer starts the helper and macOS prompts once for microphone access — approve it. The
 helper captures the interface, so without that grant it runs but carries silence. It restarts at
-every login from then on; `/tmp/frontpaird.log` records what it is doing.
+every login from then on, and waits for the interface rather than exiting when it is unplugged.
+
+It logs to the unified log, not to a file:
+
+```
+log show --last 10m --debug --predicate 'subsystem == "dev.grattafiori.frontpair"'
+```
+
+The periodic line reports the measured interface rate and the ring fill; a fill that holds steady
+is the clock sync working.
 
 Or from source: `make pkg && make install-pkg`. `make install` reinstalls just the driver while
 iterating; `make` builds both components without installing.
@@ -94,7 +103,7 @@ iD14 loopback (LB source = DAW 5+6), reached `frontpair`'s input as continuous a
   interface's sample rate (44.1/48k, whichever the DJ app sets) rather than forcing one. It measures
   the interface's true clock and pushes it to the driver, re-anchoring on any rate change or IO
   restart. Measured the iD14 at a steady 44105 Hz (its crystal is ~120 ppm fast) with the ring fill
-  pinned flat — **drift absent, not corrected**. Set `FRONTPAIRD_VERBOSE=1` to log rate and ring fill.
+  pinned flat — **drift absent, not corrected**.
 - **Zoom** — confirmed: participants hear the master, with Original Sound / high-fidelity music
   mode on. Zoom's codec is the quality ceiling; the bridge itself is bit-exact.
 - **Packaging** — a Cask installing a `.pkg` (not a formula: the driver needs a root install and a
