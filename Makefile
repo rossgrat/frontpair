@@ -1,4 +1,4 @@
-VERSION   := 0.1.0
+VERSION   := 0.1.1
 
 HAL_DIR   := /Library/Audio/Plug-Ins/HAL
 APP_DIR   := /Applications
@@ -58,7 +58,14 @@ $(PKG): $(DRIVER_BIN) $(APP_BIN) packaging/postinstall packaging/$(AGENT)
 	cp packaging/$(AGENT) $(BUILD)/pkgroot$(AGENT_DIR)/$(AGENT)
 	cp packaging/postinstall $(BUILD)/pkgscripts/postinstall
 	chmod +x $(BUILD)/pkgscripts/postinstall
+	# Bundles default to relocatable, which makes the installer redirect them onto any existing
+	# copy Spotlight knows about instead of the intended path. Pin them.
+	pkgbuild --analyze --root $(BUILD)/pkgroot $(BUILD)/components.plist
+	@i=0; while /usr/libexec/PlistBuddy -c "Print :$$i:RootRelativeBundlePath" $(BUILD)/components.plist >/dev/null 2>&1; do \
+		plutil -replace $$i.BundleIsRelocatable -bool NO $(BUILD)/components.plist; i=$$((i+1)); done; \
+		echo "pinned $$i bundle component(s)"
 	pkgbuild --root $(BUILD)/pkgroot --scripts $(BUILD)/pkgscripts \
+		--component-plist $(BUILD)/components.plist \
 		--identifier dev.grattafiori.frontpair --version $(VERSION) \
 		--install-location / $(PKG)
 
