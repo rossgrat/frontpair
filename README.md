@@ -78,12 +78,20 @@ PodMic (XLR, ~$99). Without a mic on the interface, `deckbridge` is the relevant
 
 ## Status
 
-- **Driver** — built, stripped to a minimal loopback, installed, loopback verified end to end.
-- **Helper** — built; device resolution, the dual-IOProc bridge, and clean shutdown verified with
-  the built-in mic as a stand-in. Grant prompt and autostart are wired but not yet exercised.
-- **Remaining, needs the iD14 plugged in** — point the helper at the iD14's UID and channel 10,
-  confirm inputs 11+12 carry the master (`readcheck`), and run an hour-long soak for drift. Tracked
-  in `QUESTIONS.md` (sections C–E).
+Verified end to end with the iD14 on 2026-08-11: a rekordbox track on the master, routed to the
+iD14 loopback (LB source = DAW 5+6), reached `frontpair`'s input as continuous audio (`readcheck`
+→ SIGNAL PRESENT).
+
+- **Driver** — minimal loopback, installed, loopback verified. Carries a settable custom clock
+  property (`'fpck'`) that slaves its timeline to an externally supplied rate.
+- **Helper** — bridges iD14 inputs 11+12 → `frontpair`, holds the mic grant, and **follows** the
+  interface's sample rate (44.1/48k, whichever the DJ app sets) rather than forcing one. It measures
+  the interface's true clock and pushes it to the driver, re-anchoring on any rate change or IO
+  restart. Measured the iD14 at a steady 44105 Hz (its crystal is ~120 ppm fast) with the ring fill
+  pinned flat — **drift absent, not corrected**. Set `FRONTPAIRD_VERBOSE=1` to log rate and ring fill.
+- **Remaining** — a Zoom acceptance call, an hour-long soak to confirm the fill never wanders, and
+  Homebrew packaging for install-and-forget (a Cask installing a `.pkg`, not a formula — the driver
+  needs a root install and a `coreaudiod` restart).
 
 ## Environment
 

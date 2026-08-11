@@ -40,6 +40,7 @@ static _Atomic uint64_t  gLatestHostTime;
 static _Atomic int       gResetAnchor;      // set by the rate listener / discontinuity detector
 static _Atomic double    gFollowRate;       // nominal rate frontpair is currently matched to
 static AudioObjectID     gInput, gOutput;
+static int               gVerbose;
 
 static float buffer_list_sample(const AudioBufferList* list, UInt32 frame, UInt32 channel)
 {
@@ -183,7 +184,7 @@ static void push_clock(void)
 
     // Bring-up diagnostic (~every 5s): measured rate and ring fill. A steady fill = no drift.
     static int tick = 0;
-    if(++tick % 20 == 0)
+    if(gVerbose && ++tick % 20 == 0)
     {
         int32_t fill = (int32_t)(atomic_load_explicit(&gWriteFrame, memory_order_relaxed)
                                - atomic_load_explicit(&gReadFrame, memory_order_relaxed));
@@ -230,6 +231,7 @@ int main(void)
 {
     gInput = device_by_name(kInputDeviceMatch);
     gOutput = device_for_uid(kOutputDeviceUID);
+    gVerbose = getenv("FRONTPAIRD_VERBOSE") != NULL;
     if(gInput == kAudioObjectUnknown)  { fprintf(stderr, "frontpaird: input matching '%s' not found\n", kInputDeviceMatch); return 1; }
     if(gOutput == kAudioObjectUnknown) { fprintf(stderr, "frontpaird: output '%s' not found\n", kOutputDeviceUID); return 1; }
 
