@@ -19,9 +19,11 @@ LDLIBS := -framework CoreAudio -framework CoreFoundation -framework Accelerate
 
 all: $(BUNDLE)
 
-$(BUNDLE): driver/frontpair.c driver/Info.plist
+SOURCES := driver/frontpair.c driver/probe.c
+
+$(BUNDLE): $(SOURCES) driver/probe.h driver/Info.plist
 	@mkdir -p $(BUNDLE)/Contents/MacOS
-	clang $(CFLAGS) -bundle -o $(BUNDLE)/Contents/MacOS/$(BINARY) driver/frontpair.c $(LDLIBS)
+	clang $(CFLAGS) -bundle -o $(BUNDLE)/Contents/MacOS/$(BINARY) $(SOURCES) $(LDLIBS)
 	cp driver/Info.plist $(BUNDLE)/Contents/Info.plist
 	codesign --force --sign - $(BUNDLE)
 
@@ -37,6 +39,9 @@ uninstall:
 
 check:
 	@system_profiler SPAudioDataType | grep -A4 -i frontpair || echo "frontpair: not present"
+
+logs:
+	@log show --last 3m --predicate 'eventMessage CONTAINS "frontpair_probe"' --style compact || true
 
 clean:
 	rm -rf $(BUILD)

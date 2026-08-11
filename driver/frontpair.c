@@ -20,6 +20,7 @@
 #include <sys/syslog.h>
 #include <Accelerate/Accelerate.h>
 #include <Availability.h>
+#include "probe.h"
 
 //==================================================================================================
 #pragma mark -
@@ -746,7 +747,9 @@ static OSStatus	frontpair_Initialize(AudioServerPlugInDriverRef inDriver, AudioS
 	
 	//	store the AudioServerPlugInHostRef
 	gPlugIn_Host = inHost;
-	
+
+	frontpair_ProbeHAL();
+
 	//	initialize the box acquired property from the settings
 	CFPropertyListRef theSettingsData = NULL;
 	gPlugIn_Host->CopyFromStorage(gPlugIn_Host, CFSTR("box acquired"), &theSettingsData);
