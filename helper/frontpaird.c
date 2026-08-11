@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 // ---- configuration: the entire config surface ----
 #define kInputDeviceMatch  "Audient iD14"   // matched against device name (survives re-plugging)
@@ -177,8 +178,17 @@ static AudioObjectID device_for_uid(const char* uid)
 
 static void set_nominal_rate(AudioObjectID dev, double rate)
 {
+    // The change is asynchronous, so request it then wait for it to actually apply before starting
+    // IO — otherwise we might bridge at the old rate and drift hard.
     AudioObjectPropertyAddress a = { kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
     AudioObjectSetPropertyData(dev, &a, 0, NULL, sizeof(rate), &rate);
+    for(int i = 0; i < 40; ++i)  // up to ~2s
+    {
+        Float64 now = 0; UInt32 size = sizeof(now);
+        if(AudioObjectGetPropertyData(dev, &a, 0, NULL, &size, &now) == noErr && now == rate) return;
+        usleep(50 * 1000);
+    }
+    fprintf(stderr, "frontpaird: warning: interface did not confirm %.0f Hz\n", rate);
 }
 
 int main(void)
