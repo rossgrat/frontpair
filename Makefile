@@ -10,6 +10,11 @@ DRIVER    := $(BUILD)/frontpair.driver
 APP       := $(BUILD)/frontpaird.app
 PKG       := $(BUILD)/frontpair-$(VERSION).pkg
 
+# Depend on the executables, never the .driver/.app directories: a directory's mtime does not
+# change when a file inside it is rewritten, so bundle-directory prerequisites go stale silently.
+DRIVER_BIN := $(DRIVER)/Contents/MacOS/frontpair
+APP_BIN    := $(APP)/Contents/MacOS/frontpaird
+
 CFLAGS := -O2 -Wall -Wextra -Wno-unused-parameter -fmodules
 LDLIBS := -framework CoreAudio -framework CoreFoundation
 
@@ -18,25 +23,25 @@ LDLIBS := -framework CoreAudio -framework CoreFoundation
 all: driver helper
 
 # ---- driver (HAL loopback plug-in) ----
-driver: $(DRIVER)
+driver: $(DRIVER_BIN)
 
-$(DRIVER): driver/frontpair.c driver/Info.plist
+$(DRIVER_BIN): driver/frontpair.c driver/Info.plist
 	@mkdir -p $(DRIVER)/Contents/MacOS
 	clang $(CFLAGS) -bundle -o $(DRIVER)/Contents/MacOS/frontpair driver/frontpair.c $(LDLIBS)
 	cp driver/Info.plist $(DRIVER)/Contents/Info.plist
 	codesign --force --sign - $(DRIVER)
 
 # Driver only, for iterating. A full install is `make install-pkg`.
-install: $(DRIVER)
+install: $(DRIVER_BIN)
 	sudo rm -rf $(HAL_DIR)/frontpair.driver
 	sudo cp -R $(DRIVER) $(HAL_DIR)/frontpair.driver
 	sudo chown -R root:wheel $(HAL_DIR)/frontpair.driver
 	sudo killall coreaudiod
 
 # ---- helper (capture -> frontpair bridge, holds the mic grant) ----
-helper: $(APP)
+helper: $(APP_BIN)
 
-$(APP): helper/frontpaird.c helper/Info.plist
+$(APP_BIN): helper/frontpaird.c helper/Info.plist
 	@mkdir -p $(APP)/Contents/MacOS
 	clang $(CFLAGS) -o $(APP)/Contents/MacOS/frontpaird helper/frontpaird.c $(LDLIBS)
 	cp helper/Info.plist $(APP)/Contents/Info.plist
@@ -45,7 +50,7 @@ $(APP): helper/frontpaird.c helper/Info.plist
 # ---- installer package (driver + helper + login agent) ----
 pkg: $(PKG)
 
-$(PKG): $(DRIVER) $(APP) packaging/postinstall packaging/$(AGENT)
+$(PKG): $(DRIVER_BIN) $(APP_BIN) packaging/postinstall packaging/$(AGENT)
 	rm -rf $(BUILD)/pkgroot $(BUILD)/pkgscripts
 	mkdir -p $(BUILD)/pkgroot$(HAL_DIR) $(BUILD)/pkgroot$(APP_DIR) $(BUILD)/pkgroot$(AGENT_DIR) $(BUILD)/pkgscripts
 	cp -R $(DRIVER) $(BUILD)/pkgroot$(HAL_DIR)/frontpair.driver

@@ -1,8 +1,13 @@
 /*
      File: frontpair.c
-  
- Copyright (C) 2019 Existential Audio Inc.
-  
+
+ A minimal virtual loopback audio device, derived from BlackHole by stripping it to a single
+ device with no controls and adding a custom property that slaves its clock to a real interface.
+
+ Copyright (C) 2019 Existential Audio Inc. (BlackHole, the original work)
+ Copyright (C) 2026 Ross Grattafiori (modifications)
+
+ Licensed under the GNU General Public License v3.0. See LICENSE.
 */
 /*==================================================================================================
 	frontpair.c
@@ -78,7 +83,7 @@
 
 //==================================================================================================
 #pragma mark -
-#pragma mark BlackHole State
+#pragma mark frontpair State
 //==================================================================================================
 
 //    The driver has the following
@@ -180,7 +185,6 @@ static _Atomic uint64_t             gExternalTicksBits                  = 0;  //
 static Float64                      gDevice_HostTicksPerFrame           = 0.0;
 static Float64                      gDevice_PreviousTicks               = 0.0;
 static UInt64                       gDevice_NumberTimeStamps            = 0;
-static Float64                      gDevice_AnchorSampleTime            = 0.0;
 static UInt64                       gDevice_AnchorHostTime              = 0;
 
 static bool                         gStream_Input_IsActive              = true;
@@ -544,7 +548,6 @@ static OSStatus	frontpair_Initialize(AudioServerPlugInDriverRef inDriver, AudioS
 	theHostClockFrequency *= 1000000000.0;
 	gDevice_HostTicksPerFrame = theHostClockFrequency / gDevice_SampleRate;
     
-    // DebugMsg("BlackHole theTimeBaseInfo.numer: %u \t theTimeBaseInfo.denom: %u", theTimeBaseInfo.numer, theTimeBaseInfo.denom);
 	
 Done:
 	return theAnswer;
@@ -678,7 +681,6 @@ static OSStatus	frontpair_PerformDeviceConfigurationChange(AudioServerPlugInDriv
             //	unlock the state mutex
             pthread_mutex_unlock(&gPlugIn_StateMutex);
             
-            // DebugMsg("BlackHole theTimeBaseInfo.numer: %u \t theTimeBaseInfo.denom: %u", theTimeBaseInfo.numer, theTimeBaseInfo.denom);
             break;
     };
 	
@@ -1588,7 +1590,7 @@ static OSStatus	frontpair_GetBoxPropertyData(AudioServerPlugInDriverRef inDriver
 		case kAudioObjectPropertyModelName:
 			//	This is the human readable name of the maker of the box.
 			FailWithAction(inDataSize < sizeof(CFStringRef), theAnswer = kAudioHardwareBadPropertySizeError, Done, "frontpair_GetBoxPropertyData: not enough space for the return value of kAudioObjectPropertyManufacturer for the box");
-			*((CFStringRef*)outData) = CFSTR("BlackHole");
+			*((CFStringRef*)outData) = CFSTR(kDriver_Name);
 			*outDataSize = sizeof(CFStringRef);
 			break;
 			
@@ -1772,7 +1774,7 @@ static OSStatus	frontpair_SetBoxPropertyData(AudioServerPlugInDriverRef inDriver
 			//	of this property should only send the notification if the hardware wants the app to
 			//	flash it's UI for the device.
 			{
-				syslog(LOG_NOTICE, "The identify property has been set on the Box implemented by the BlackHole driver.");
+				syslog(LOG_NOTICE, "The identify property has been set on the Box implemented by the frontpair driver.");
 				FailWithAction(inDataSize != sizeof(UInt32), theAnswer = kAudioHardwareBadPropertySizeError, Done, "frontpair_SetBoxPropertyData: wrong size for the data for kAudioObjectPropertyIdentify");
 				dispatch_after(dispatch_time(0, 2ULL * 1000ULL * 1000ULL * 1000ULL), dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0),	^()
 																																		{
@@ -2996,7 +2998,6 @@ static OSStatus	frontpair_StartIO(AudioServerPlugInDriverRef inDriver, AudioObje
     if (gDevice_IOIsRunning && gRingBuffer == NULL)
     {
         gDevice_NumberTimeStamps = 0;
-        gDevice_AnchorSampleTime = 0;
         gDevice_AnchorHostTime = mach_absolute_time();
         gDevice_PreviousTicks = 0;
         gRingBuffer = calloc(kRing_Buffer_Frame_Size * kNumber_Of_Channels, sizeof(Float32));
@@ -3204,7 +3205,7 @@ static OSStatus	frontpair_DoIOOperation(AudioServerPlugInDriverRef inDriver, Aud
     static Float64 lastOutputSampleTime = 0;
     static Boolean isBufferClear = true;
     
-    // From BlackHole to Application
+    // From frontpair to the reading application
     if(inOperationID == kAudioServerPlugInIOOperationReadInput)
     {
         // Serve silence when no app is writing output.
@@ -3228,14 +3229,14 @@ static OSStatus	frontpair_DoIOOperation(AudioServerPlugInDriverRef inDriver, Aud
         }
     }
     
-    // From Application to BlackHole
+    // From the writing application to frontpair
     if(inOperationID == kAudioServerPlugInIOOperationWriteMix)
     {
         
         // Overload error.
         if (inIOCycleInfo->mCurrentTime.mSampleTime > inIOCycleInfo->mOutputTime.mSampleTime + inIOBufferFrameSize + kLatency_Frame_Size)
         {
-            DebugMsg("BlackHole overload error. kAudioServerPlugInIOOperationWriteMix was unable to complete operation before the deadline. Try increasing the buffer frame size.");
+            DebugMsg("frontpair overload error. kAudioServerPlugInIOOperationWriteMix was unable to complete operation before the deadline. Try increasing the buffer frame size.");
             return kAudioHardwareUnspecifiedError;
         }
         // TODO: Mix into the buffers but we will need to clear the buffers at some point.
