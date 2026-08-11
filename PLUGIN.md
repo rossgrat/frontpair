@@ -3,9 +3,12 @@
 **Question:** can a single installed driver replace the whole userspace chain — no `frontpair`
 binary, no BlackHole, no aggregate device? Install it, pick it as Zoom's mic, done.
 
-**Verdict: yes, feasibly — against the letter of Apple's documentation but with working prior
-art, on an architecture macOS has made much safer than it used to be.** Details, evidence, and
-risks below. Investigated 2026-08-11 on macOS 26.5.2.
+**Verdict: NO — killed by spike S3 on 2026-08-11.** A HAL plug-in *can* call the client API (S2
+passed), but it cannot get audio out of a hardware input device: macOS delivers digital silence.
+TCC microphone consent is keyed to an application bundle identifier, and the driver host has none
+and cannot acquire one. **A userspace component holding a microphone grant is mandatory** for any
+design that captures the iD14. See "S3 result" below; the original investigation follows it for
+the record.
 
 ## What it would be
 
@@ -85,13 +88,97 @@ Fallback if that proves subtle: free-run and keep a slack buffer, ProxyAudioDevi
 issue tracker shows the cost — users tuning buffer sizes and occasionally restarting audio
 ([issue #19](https://github.com/briankendall/proxy-audio-device/issues/19)).
 
+## S3 result — the design-killing experiment
+
+Measured 2026-08-11, macOS 26.5.2, plug-in installed and capturing `BuiltInMicrophoneDevice`:
+
+| Where the identical capture code ran | Result |
+|---|---|
+| Inside `frontpair.driver` host process | `SILENT 1000 callbacks, 512000 frames, peak 0.000` — twice, once with deliberate loud noise in the room |
+| Ordinary CLI launched from the terminal | `samples=288256 nonzero=282015 peak=0.022132` — ambient noise alone |
+
+The IOProc is not broken: 1000 callbacks × 512 frames = exactly 10 s at 48 kHz. Buffers arrive on
+time and every sample in them is zero. `AudioDeviceCreateIOProcID` and `AudioDeviceStart` both
+return `noErr` — macOS does not report an error, it substitutes silence.
+
+Confirmed the door is shut every way it can be knocked on:
+
+- **Declaring intent in the driver bundle fails.** Adding `NSMicrophoneUsageDescription` and
+  `NSAudioCaptureUsageDescription` to `frontpair.driver`'s `Info.plist` (2026-08-11) changed
+  nothing — still `SILENT peak 0.000`. The host can't attribute the declaration to a promptable
+  identity, so it is ignored.
+- **Granting it administratively is impossible by design.** In an MDM/PPPC configuration profile,
+  Microphone and Camera can only be *denied*, never *allowed* — Apple deliberately requires a
+  local user click. No profile, no MDM, and no root write to the SIP-protected `TCC.db` can
+  pre-grant mic access to any process. ([multiple MDM vendor docs, 2026-08-11]).
+
+Mechanism, confirmed rather than inferred:
+
+- `tccd` logged **nothing** during either capture window — no denial is recorded because no
+  prompt is possible.
+- `TCC.db` stores microphone grants keyed by **bundle identifier**: `com.mitchellh.ghostty`,
+  `us.zoom.xos`, `com.pioneerdj.rekordboxdj`, `com.audient.id`, and so on. The control passed
+  because a CLI inherits the grant of the terminal that launched it.
+- The plug-in runs inside `com.apple.audio.Core-Audio-Driver-Service.helper`, an Apple-signed
+  system process running as `_coreaudiod`. It is absent from that table, System Settings offers no
+  way to add a daemon, and `TCC.db` is SIP-protected.
+
+**Consequence.** Every route from the microphone to Zoom passes through a hardware input on the
+iD14 — the mic is analog on input 1 and the sum arrives on loopback inputs 11+12. Reading any of
+them is a microphone-class capture. The plug-in therefore cannot be the component that reads the
+interface, no matter how the rest is arranged. Nothing in `PLUGIN.md`'s design survives this, and
+no variation of it does either.
+
+**Consequence for the fallback design too:** the CLI in `README.md` passed only by inheriting the
+terminal's grant. Run from `launchd` as a login item it would have no grant and would capture
+silence exactly like the plug-in. To run unattended it must be a real `.app` bundle with
+`NSMicrophoneUsageDescription` so it can hold a grant of its own — or be launched from a terminal
+each session.
+
+## Chosen architecture: loopback driver + capture helper
+
+Decided 2026-08-11 after S3. This is BackgroundMusic's and Loopback's shape, now derived from
+first principles rather than copied.
+
+```
+iD14 loopback (in 11+12) ──► frontpaird (helper, holds mic grant) ──► frontpair.driver output
+                                                                              │ loopback
+                                                                              ▼
+                                                                    frontpair.driver input ──► Zoom
+```
+
+- **`frontpair.driver`** — a BlackHole-derived 2-in/2-out loopback, stripped to the minimum. It is
+  purely virtual (apps write its output, the same frames appear on its input), so it never touches
+  hardware and never trips TCC. The S2/S3 `probe.c` capture code is removed — it was a spike, and
+  capture moves to the helper. **Strip completed and verified 2026-08-11:** removed all controls
+  (volume/mute/pitch/clock-source and the ~1,000-line control-property family), the hidden Device2
+  mirror, every sample rate but 48 kHz, the name-format machinery, the unused icon property, and
+  box settings persistence; identity now lives in the source and the Accelerate/vDSP dependency is
+  gone. 4,626 → 3,219 lines, binary 89K → 70K, warning-free (BlackHole shipped 8). Kept
+  deliberately: the box object (acquire/name/identify) and the get/set nominal-sample-rate path —
+  both mandatory CoreAudio device-contract surface, not vestigial. Loopback verified: a 440 Hz
+  sine written to the output returned on the input at full amplitude.
+- **`frontpaird`** — a small user-space helper that holds the microphone grant. It captures iD14
+  inputs 11+12 and writes them to `frontpair.driver`'s output; the driver loops them to its input;
+  Zoom reads the input. The transport between helper and driver is CoreAudio itself — no custom
+  IPC. This is essentially the already-working `scratchpad/miccheck.c` control with its output
+  side pointed at `frontpair` instead of a peak meter.
+- Why the helper *can* hold a grant where the driver can't: it runs in the user's GUI login
+  session (a LaunchAgent, not a system daemon), so macOS will show it the one-time prompt and
+  remember the answer.
+
+Drift returns here — the helper reads the iD14 clock and writes the virtual device's host-timed
+clock, two independent clocks — but latency is irrelevant on the Zoom send path, so a slack buffer
+(README "hard problem") is adequate for v1. This is the same clock-domain lesson `deckbridge`
+targets.
+
 ## Risks
 
 | # | Risk | Standing |
 |---|---|---|
 | R1 | macOS 26.5 sandbox blocks the HAL client connection from the driver host process | Load-bearing; spike S2 kills or confirms in an afternoon |
 | R2 | "Undefined behavior" is Apple's escape hatch — any macOS update may break it, with no recourse | Accepted; ProxyAudioDevice has survived years of updates |
-| R3 | TCC: capturing an input device from the driver host may require mic consent no UI ever prompts for | Unknown; spike S3. Zoom's own consent covers only Zoom→frontpair |
+| R3 | TCC: capturing an input device from the driver host may require mic consent no UI ever prompts for | **CONFIRMED FATAL 2026-08-11.** Exactly this. See "S3 result" |
 | R4 | iD14 unplugged / sleep-wake mid-capture needs listener + reconnect logic — the part mac-virtual-mic-bridge exists to solve | Known cost, deferable; v1 may just require replug-then-restart-audio |
 | R5 | Iteration loop is `sudo killall coreaudiod` per install; a wedged driver can require the same to recover | Cost of doing business; keep BlackHole installed as fallback during development |
 | R6 | Unsigned local build refuses to load | BlackHole loads ad-hoc-signed locally per its own build docs; verify in S1 |
