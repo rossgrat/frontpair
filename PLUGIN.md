@@ -1,0 +1,187 @@
+# Investigation: a self-contained AudioServerPlugIn
+
+**Question:** can a single installed driver replace the whole userspace chain — no `frontpair`
+binary, no BlackHole, no aggregate device? Install it, pick it as Zoom's mic, done.
+
+**Verdict: yes, feasibly — against the letter of Apple's documentation but with working prior
+art, on an architecture macOS has made much safer than it used to be.** Details, evidence, and
+risks below. Investigated 2026-08-11 on macOS 26.5.2.
+
+## What it would be
+
+One bundle, `frontpair.driver`, in `/Library/Audio/Plug-Ins/HAL/`. It publishes a 2-channel,
+48 kHz input device named `frontpair`. Internally — inside the driver process, no helper — it
+acts as a CoreAudio client of the iD14: it runs an IOProc capturing iD14 inputs 11+12 into a ring
+buffer, and serves that buffer as its own channels 1+2 when Zoom reads.
+
+```
+iD14 loopback (in 11+12) ──► frontpair.driver (capture thread ► ring buffer ► ReadInput) ──► Zoom
+```
+
+Signal chain length: one. Deleted: the `frontpair` CLI program, BlackHole, the aggregate device,
+and every question in `QUESTIONS.md` sections A and B.
+
+## Why this was presumed impossible
+
+Apple's `AudioServerPlugIn.h` (macOS 26.5 SDK, lines 34–36) says:
+
+> An AudioServerPlugIn operates in its own process separate from the system daemon. First and
+> foremost, an AudioServerPlugIn may not make any calls to the client HAL API in the
+> CoreAudio.framework. This will result in undefined (but generally bad) behavior.
+
+Capturing the iD14 *is* the client HAL API. Taken at face value, that kills the self-contained
+design and forces the plugin + helper-daemon split that Loopback and
+[mac-virtual-mic-bridge](https://github.com/marcohefti/mac-virtual-mic-bridge) use.
+
+## Why it works anyway
+
+**Evidence 1 — the prohibition is violated successfully in shipping software.**
+[ProxyAudioDevice](https://github.com/briankendall/proxy-audio-device) is a HAL plugin that
+forwards its audio to another real device — device enumeration, `AudioDeviceCreateIOProcID`,
+`AudioDeviceStart`, all from inside the driver, no helper process. It ships via Homebrew and
+MacPorts and is maintained through macOS ≥ 14.4. Its discipline is a comment in
+`ProxyAudioDevice.cpp` (~line 4936):
+
+> Any initialization that involves calling CoreAudio APIs must be done here in a separate thread
+> from the rest of the driver. Otherwise we'll get deadlocks!
+
+HAL client calls never run on the host's threads — always on the plugin's own dispatch queue.
+That one rule is the entire trick.
+
+**Evidence 2 — the process architecture defused the deadlock.** The historical danger was that
+plugins loaded *into* `coreaudiod`, so a plugin calling the HAL API meant the daemon calling
+itself. Verified on this machine (`ps aux`, 2026-08-11): every plugin now runs in its **own
+sandboxed process** —
+
+```
+_coreaudiod  419  /usr/sbin/coreaudiod
+_coreaudiod  518  Core Audio Driver (BlackHole2ch.driver)
+_coreaudiod  534  Core Audio Driver (ZoomAudioDevice.driver)
+_coreaudiod  533  Core Audio Driver (ParrotAudioPlugin.driver)
+```
+
+A HAL client call from `frontpair.driver`'s process is just another IPC client of `coreaudiod`,
+not re-entrancy. This also shrinks the blast radius: a crash kills the plugin's host process, not
+the system's audio daemon. (Assumed, not yet observed: that the host process is relaunched after
+a crash.)
+
+**Evidence 3 — the sandbox allows what we need.** The same header explicitly permits plugins to
+communicate with other processes (declared mach services), use IOKit user clients, and use the
+network. ProxyAudioDevice declares none of these and still reaches `coreaudiod` as a client on
+modern macOS — empirically, the client connection is not blocked. Must be re-verified on 26.5
+(spike S2 below); this is the load-bearing unknown.
+
+## The clock payoff
+
+The deep reason to want capture *inside* the driver: `GetZeroTimeStamp` is where a virtual device
+invents its clock. BlackHole free-runs on `mach_absolute_time()`, which is exactly why it drifts
+against the iD14 and why the aggregate design needs macOS drift correction.
+
+A plugin that is itself capturing the iD14 can instead derive its timeline **from the iD14's own
+IOProc timestamps**. One clock, zero drift, by construction — not corrected, *absent*. The ring
+buffer then only smooths scheduling jitter, not rate mismatch, and can be small.
+
+Fallback if that proves subtle: free-run and keep a slack buffer, ProxyAudioDevice-style. Its
+issue tracker shows the cost — users tuning buffer sizes and occasionally restarting audio
+([issue #19](https://github.com/briankendall/proxy-audio-device/issues/19)).
+
+## Risks
+
+| # | Risk | Standing |
+|---|---|---|
+| R1 | macOS 26.5 sandbox blocks the HAL client connection from the driver host process | Load-bearing; spike S2 kills or confirms in an afternoon |
+| R2 | "Undefined behavior" is Apple's escape hatch — any macOS update may break it, with no recourse | Accepted; ProxyAudioDevice has survived years of updates |
+| R3 | TCC: capturing an input device from the driver host may require mic consent no UI ever prompts for | Unknown; spike S3. Zoom's own consent covers only Zoom→frontpair |
+| R4 | iD14 unplugged / sleep-wake mid-capture needs listener + reconnect logic — the part mac-virtual-mic-bridge exists to solve | Known cost, deferable; v1 may just require replug-then-restart-audio |
+| R5 | Iteration loop is `sudo killall coreaudiod` per install; a wedged driver can require the same to recover | Cost of doing business; keep BlackHole installed as fallback during development |
+| R6 | Unsigned local build refuses to load | BlackHole loads ad-hoc-signed locally per its own build docs; verify in S1 |
+
+## Build strategy: sculpt down from BlackHole
+
+Decided 2026-08-11. Start from a **BlackHole fork** (one MIT C file, 4,626 lines, last commit
+2026-08-10) and *delete until minimal*, rather than assemble from scratch. Rationale: Apple's own
+do-nothing example (`NullAudio.c`) is ~90% of BlackHole's size by statement count (1,493 vs 1,686
+semicolons; 490 vs 532 property case labels) — the bulk is the mandatory property protocol, not
+features. Property-switch bugs are silent ("device appears but sounds wrong"), so inherit
+BlackHole's battle-tested answers and keep the device working after every cut, instead of writing
+~500 cases blind and debugging them through `coreaudiod` logs.
+
+Rejected: from-scratch or NullAudio-skeleton (re-types the floor, nothing testable until nearly
+done, NullAudio needs bring-forward from archived docs); [libASPL](https://github.com/gavv/libASPL)
+(C++17, a dependency, wrong stack); AudioDriverKit (entitlement gated on individual Apple
+approval, and cannot capture another device either).
+
+### Identity (set first, spike S1)
+
+BlackHole exposes exactly the right knobs as `#ifndef`-guarded defines (`BlackHole.c:152-220`) —
+no UI or runtime config exists to strip. Set: `kDriver_Name "frontpair"`, `kPlugIn_BundleID`
+(reverse-DNS of grattafiori.dev), `kDevice_HasInput true`, `kDevice_HasOutput false`,
+`kHas_Driver_Name_Format false`. Bundle: `frontpair.driver`, new UIDs so it never collides with
+the real BlackHole, which stays installed as the fallback device throughout development.
+
+### Strip list (spike S1, after it loads once unmodified)
+
+In deletion order, each cut followed by rebuild + reload + device still listed in
+`system_profiler SPAudioDataType`:
+
+1. **Device2 / "Mirror" device** — second hidden device, 77 references (`kObjectID_Device2`).
+2. **Output side** — `kObjectID_Stream_Output`, output Volume/Mute controls, the
+   `WriteMix` branch of `DoIOOperation`, output property cases. We are input-only: a microphone.
+3. **Loopback ring buffer** — `gRingBuffer` and friends (`BlackHole.c:4338-4382`); replaced later
+   by the capture ring. `ReadInput` returns silence in the interim — still a valid, testable mic.
+4. **Pitch/ClockSource controls** (`kObjectID_Pitch_Adjust`, `kObjectID_ClockSource`) and input
+   Volume/Mute if nothing misbehaves without them.
+5. **Format surface** — advertise exactly one format: 48 kHz, Float32, 2ch. Rate lists and format
+   switches collapse to one entry.
+
+Expected end state: one C file around 2,500–3,000 lines, still recognizably BlackHole-derived
+(MIT attribution retained in the license header).
+
+### Capture module (spikes S2–S3)
+
+New file, `capture.c`, plain C, patterned on ProxyAudioDevice's MIT `shared/AudioDevice.cpp`
+(enumeration by UID, `AudioDeviceCreateIOProcID`/`AudioDeviceStart` lifecycle at its lines
+183–216, property listeners for device arrival/removal). Rules learned from their code:
+
+- **Never call the HAL client API on a host thread.** All capture setup/teardown happens on our
+  own dispatch queue (`ProxyAudioDevice.cpp:4936` — "Otherwise we'll get deadlocks!").
+- Target the iD14 **by UID prefix, not name** — UID is stable across renames; discover it in S4
+  and hardcode it. Fall back to substring match on "iD14" for first bring-up.
+- iD14 IOProc copies its input channels 11+12 into a lock-free ring; `ReadInput` drains it.
+- Device-arrival listener re-attaches capture when the iD14 appears; absent iD14 = silence, not
+  an error (R4's v1 answer).
+
+### Clock (spike S5)
+
+`GetZeroTimeStamp` (`BlackHole.c:4392`) currently free-runs on `mach_absolute_time()`. Phase 1
+keeps that plus a slack ring — correct but drift-prone over hours. Phase 2 derives the timeline
+from the iD14 IOProc's `AudioTimeStamp`s so both ends of the ring advance on one clock — drift
+absent by construction. Keep phases separate; phase 1 is shippable.
+
+### Build / install / iterate loop
+
+`xcodebuild` on the fork's existing project (target renamed), ad-hoc signed — BlackHole's own
+README documents local build + `sudo` copy to `/Library/Audio/Plug-Ins/HAL` +
+`sudo killall -9 coreaudiod` as the whole install. Wrap install+restart in a `make install` so
+iteration is one command. Verify each cycle with `system_profiler SPAudioDataType` and
+`log stream --predicate 'sender == "frontpair"'`.
+
+## Spikes, cheapest-first
+
+| # | Proves | Needs |
+|---|---|---|
+| S1 | A renamed BlackHole fork builds, signs ad-hoc, loads on 26.5, appears in Zoom's device list | laptop only |
+| S2 | **R1:** a thread inside the plugin can enumerate HAL devices and log them | laptop only |
+| S3 | **R3:** the plugin can open a real input device, start an IOProc, and log samples | laptop only (MacBook mic stands in for the iD14) |
+| S4 | End to end: iD14 11+12 → ring buffer → Zoom hears it | iD14 + rekordbox |
+| S5 | Clock slaving: timeline from iD14 timestamps, hour-long soak, zero drift | iD14 + rekordbox |
+
+S1–S3 need no hardware and settle every architectural unknown. If S2 or S3 fails, the
+self-contained design is dead on this OS and the honest fallback is the aggregate design in
+`README.md` — which is why that design stays documented.
+
+## Relationship to the rest of this repo
+
+The aggregate + CLI design in `README.md` is demoted to fallback, kept because it has no R1/R2/R3
+exposure. `QUESTIONS.md` sections A and B become moot if S1–S3 pass. Sections C (signal
+correctness), D (microphone), E (soak), F (operability) apply to both designs unchanged.
