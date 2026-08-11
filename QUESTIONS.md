@@ -1,8 +1,16 @@
 # Open questions
 
-**2026-08-11:** the plugin investigation (`PLUGIN.md`) made a self-contained driver the preferred
-design. Its spikes S1–S3 now gate everything: if they pass, sections A and B below are moot (they
-belong to the aggregate fallback); sections C–F apply to either design unchanged.
+**2026-08-11:** the self-contained plug-in is dead — S1 and S2 passed, **S3 failed** (TCC; see
+`PLUGIN.md`). A userspace component holding a microphone grant is mandatory, so sections A and B
+are live again. One new question, gating everything:
+
+| # | Question | Status |
+|---|---|---|
+| **A0** | How does the capturing process obtain a microphone grant when it is not launched from a terminal? A `.app` bundle with `NSMicrophoneUsageDescription`, or launched by hand each session? | **open, gating** |
+
+Also answered along the way, free of charge: **A5** — yes, TCC consent is required to capture, and
+it attaches to the launching **application bundle**, not to the binary. A CLI inherits the grant of
+whatever launched it.
 
 Every question that has to be answered before "plug in a microphone and it works" is a true
 statement. Each is tagged with what it needs.
