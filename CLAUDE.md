@@ -1,27 +1,17 @@
-# How to help in this repo
+# Working agreements
 
-Normal working repo. Write code freely.
+This is an implementation project. Write code within the requested scope.
+Deckbridge's tutoring restrictions apply only to Deckbridge.
 
-If you have also read `~/repos/deckbridge/CLAUDE.md`, note that its no-code tutoring constraint is
-scoped to that project alone and has no force here. The two solve a similar problem under
-deliberately different constraints; `README.md` explains why.
+Use C and system CoreAudio without third-party dependencies.
+Discuss a dependency before adding one.
+Use the simplest working design and avoid speculative abstractions.
+Default to no comments. Necessary comments explain why, not what.
 
-## State
+The capture helper holds microphone permission and feeds the virtual loopback driver.
+Read [PLUGIN.md](PLUGIN.md) for the design decision and [QUESTIONS.md](QUESTIONS.md) for unresolved hardware checks.
+Update those checks only when evidence answers them.
 
-Architecture settled and built: a virtual loopback **driver** (`driver/`) plus a capture **helper**
-(`helper/`) that holds the microphone grant the driver cannot get. `README.md` explains the split;
-`PLUGIN.md` records why the single-plug-in design was killed (TCC, spike S3). The next real work
-needs the iD14 plugged in — see the Status section of `README.md` and sections C–E of
-`QUESTIONS.md`.
-
-## Conventions
-
-- C against system CoreAudio. No third-party dependencies — if one seems necessary, say so before
-  adding it.
-- `make` builds driver + helper; `make tests` builds the verifiers. Installing touches the system
-  (sudo, restarts coreaudiod) — hand those commands to Ross rather than assuming they ran.
-- Simplest thing that works; no speculative abstraction
-- Comments explain *why*, never *what*. Default to none.
-
-`QUESTIONS.md` tracks every unknown and what hardware each needs. Update status there as answers
-land; it is the record of why the design is what it is.
+`make` builds the driver and helper. `make tests` runs the index check and builds signal tools.
+Installation requires administrator access and restarts `coreaudiod`.
+Give installation commands to Ross to run; do not assume they ran.
